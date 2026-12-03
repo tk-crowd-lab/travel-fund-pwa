@@ -113,26 +113,54 @@ function renderHeaderTabs() {
 
 function renderBalanceCard() {
   const all = calculateAllBalances(state.transactions);
-  const current = all[state.currency][state.fundScope];
-  $('balance-label').textContent = `${state.currency} / ${state.fundScope}`;
+  const curBalances = all[state.currency] || {};
+  $('balance-label').textContent = `${state.currency} 残高一覧（選択中: ${state.fundScope}）`;
 
   const container = $('balance-values');
   container.innerHTML = '';
   const cfg = getCurrencyConfig(state.currency);
+  const [selfScope = '自分', companionScope = '同行者', sharedScope = '共同'] = APP_CONFIG.fundScopes;
+  const mainScopes = [selfScope, sharedScope];
 
-  if (cfg.accounts.includes('Octopus')) {
-    for (const key of ['現金', 'Octopus', '合計']) {
-      container.appendChild(createBalanceItem(key, formatAmount(current[key], state.currency)));
-    }
-  } else {
-    container.appendChild(createBalanceItem('現金残高', formatAmount(current['現金'], state.currency)));
+  // 1行目: 自分 現金 | 共同 現金
+  for (const sc of mainScopes) {
+    const val = curBalances[sc]?.['現金'] ?? 0;
+    container.appendChild(
+      createBalanceItem(`${sc} 現金`, formatAmount(val, state.currency), sc === state.fundScope)
+    );
   }
+
+  // 2行目 (HKD等 Octopusあり): 自分 Octopus | 共同 Octopus
+  if (cfg.accounts.includes('Octopus')) {
+    for (const sc of mainScopes) {
+      const val = curBalances[sc]?.['Octopus'] ?? 0;
+      container.appendChild(
+        createBalanceItem(`${sc} Octopus`, formatAmount(val, state.currency), sc === state.fundScope)
+      );
+    }
+  }
+
+  // サブ表示: 同行者残高
+  let subBar = container.parentElement.querySelector('.balance-companion-bar');
+  if (!subBar) {
+    subBar = document.createElement('div');
+    subBar.className = 'balance-companion-bar';
+    container.parentElement.appendChild(subBar);
+  }
+  const compCash = formatAmount(curBalances[companionScope]?.['現金'] ?? 0, state.currency);
+  if (cfg.accounts.includes('Octopus')) {
+    const compOct = formatAmount(curBalances[companionScope]?.['Octopus'] ?? 0, state.currency);
+    subBar.textContent = `${companionScope}：現金 ${compCash} / Oct ${compOct}`;
+  } else {
+    subBar.textContent = `${companionScope}：現金 ${compCash}`;
+  }
+  subBar.classList.toggle('active-scope', companionScope === state.fundScope);
 }
 
-function createBalanceItem(label, valueText) {
+function createBalanceItem(label, valueText, isActiveScope = false) {
   const div = document.createElement('div');
-  div.className = 'balance-item';
-  div.innerHTML = `<span class="balance-item-label">${label}</span><span class="balance-item-amount">${valueText}</span>`;
+  div.className = `balance-item${isActiveScope ? ' active-scope' : ''}`;
+  div.innerHTML = `<span class="balance-item-label">${escapeHtml(label)}</span><span class="balance-item-amount">${escapeHtml(valueText)}</span>`;
   return div;
 }
 

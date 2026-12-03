@@ -1,6 +1,6 @@
 // sw.js - App Shell キャッシュによる完全オフライン対応 Service Worker
 
-const CACHE_NAME = 'travel-fund-pwa-v3';
+const CACHE_NAME = 'travel-fund-pwa-v4';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',

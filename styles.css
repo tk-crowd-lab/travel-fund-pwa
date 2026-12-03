@@ -166,7 +166,7 @@ body {
   background: linear-gradient(135deg, #0f4c81 0%, #1d6fa5 100%);
   color: #fff;
   border-radius: var(--radius);
-  padding: 14px 16px;
+  padding: 10px 12px;
   box-shadow: 0 4px 12px rgba(15, 76, 129, 0.2);
 }
 
@@ -174,8 +174,8 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 8px;
-  font-size: 0.85rem;
+  margin-bottom: 6px;
+  font-size: 0.8rem;
   opacity: 0.92;
 }
 
@@ -184,32 +184,53 @@ body {
 }
 
 .balance-sub {
-  font-size: 0.72rem;
-  opacity: 0.8;
+  font-size: 0.7rem;
+  opacity: 0.82;
 }
 
 .balance-values {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
 }
 
 .balance-item {
   background: rgba(255, 255, 255, 0.14);
-  border-radius: 10px;
-  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+
+.balance-item.active-scope {
+  background: rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.55);
 }
 
 .balance-item-label {
-  font-size: 0.75rem;
-  opacity: 0.85;
+  font-size: 0.7rem;
+  opacity: 0.88;
   display: block;
 }
 
 .balance-item-amount {
-  font-size: 1.25rem;
+  font-size: 1.05rem;
   font-weight: 800;
   letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.balance-companion-bar {
+  margin-top: 6px;
+  font-size: 0.74rem;
+  opacity: 0.92;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.15);
+}
+
+.balance-companion-bar.active-scope {
+  background: rgba(255, 255, 255, 0.22);
+  font-weight: 700;
 }
 
 .card {
