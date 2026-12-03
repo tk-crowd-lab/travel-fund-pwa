@@ -532,16 +532,44 @@ export function sortTransactionsDesc(transactions) {
   });
 }
 
-export const PHASE_TABS = ['香港', '両替', 'タイ', 'その他'];
+export const BOTTOM_TABS = ['香港', '両替', 'タイ', '履歴', '設定'];
+export const PHASE_TABS = BOTTOM_TABS;
+
+export const DEFAULT_MEMBER_SETTINGS = {
+  memberAName: '自分',
+  memberBName: '同行者',
+  deviceUser: 'A', // 'A' or 'B'
+};
 
 /**
- * 旅行フェーズ別タブごとのUI設定・許可操作を返す
+ * 内部識別子（自分 / 同行者 / 共同）を画面表示用のメンバー名に変換する
+ * ※ DB / スプレッドシート保存値自体は常に固定識別子を使用する
  */
-export function getPhaseTabConfig(phase) {
-  switch (phase) {
+export function formatScopeLabel(internalScope, memberSettings = DEFAULT_MEMBER_SETTINGS) {
+  if (internalScope === '自分') {
+    return (memberSettings?.memberAName || '').trim() || '自分';
+  }
+  if (internalScope === '同行者') {
+    return (memberSettings?.memberBName || '').trim() || '同行者';
+  }
+  return internalScope;
+}
+
+/**
+ * この端末の利用者設定に応じたデフォルトの資金区分（自分 or 同行者）を返す
+ */
+export function getDefaultScopeForDevice(memberSettings = DEFAULT_MEMBER_SETTINGS) {
+  return memberSettings?.deviceUser === 'B' ? '同行者' : '自分';
+}
+
+/**
+ * 5タブ（香港 / 両替 / タイ / 履歴 / 設定）ごとのUI設定・許可操作を返す
+ */
+export function getPhaseTabConfig(tab) {
+  switch (tab) {
     case '香港':
       return {
-        phase: '香港',
+        tab: '香港',
         fixedCurrency: 'HKD',
         defaultCurrency: 'HKD',
         allowedOps: ['支払い', 'チャージ'],
@@ -552,7 +580,7 @@ export function getPhaseTabConfig(phase) {
       };
     case '両替':
       return {
-        phase: '両替',
+        tab: '両替',
         fixedCurrency: null,
         defaultCurrency: 'HKD',
         allowedOps: ['両替'],
@@ -563,7 +591,7 @@ export function getPhaseTabConfig(phase) {
       };
     case 'タイ':
       return {
-        phase: 'タイ',
+        tab: 'タイ',
         fixedCurrency: 'THB',
         defaultCurrency: 'THB',
         allowedOps: ['支払い'],
@@ -572,10 +600,11 @@ export function getPhaseTabConfig(phase) {
         hideCurrencySelector: true,
         isExchange: false,
       };
-    case 'その他':
+    case '履歴':
+    case '設定':
     default:
       return {
-        phase: 'その他',
+        tab,
         fixedCurrency: null,
         defaultCurrency: 'JPY',
         allowedOps: ['支払い', 'ATM引き出し', '資金移動', '残高調整', '初期残高', '精算'],

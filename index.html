@@ -14,7 +14,7 @@
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- 上部ヘッダー -->
+    <!-- 上部ヘッダー（スリム構成） -->
     <header class="top-header">
       <div class="header-top-row">
         <div class="brand">
@@ -27,19 +27,16 @@
         </div>
       </div>
 
-      <!-- 通貨切替タブ -->
-      <div id="currency-tabs" class="segmented-control" role="tablist" aria-label="通貨切替"></div>
-
-      <!-- 資金区分切替 -->
+      <!-- 資金区分切替（香港・タイのみ表示） -->
       <div id="scope-tabs" class="segmented-control scope-control" role="tablist" aria-label="資金区分切替"></div>
     </header>
 
     <!-- メインコンテンツ -->
     <main class="main-content">
-      <!-- 残高表示カード -->
-      <section class="balance-card" aria-label="現在残高">
+      <!-- 残高表示カード（香港=HKDのみ / タイ=THBのみ） -->
+      <section id="balance-card" class="balance-card" aria-label="現在残高">
         <div class="balance-card-header">
-          <span id="balance-label" class="balance-label">HKD / 自分</span>
+          <span id="balance-label" class="balance-label">HKD</span>
           <span class="balance-sub">リアルタイム（未同期含む）</span>
         </div>
         <div id="balance-values" class="balance-values"></div>
@@ -48,56 +45,19 @@
       <!-- トースト通知 -->
       <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-      <!-- タブ1: 記録フォーム（フェーズ別4タブ） -->
-      <section id="tab-record" class="tab-panel active">
-        <div id="phase-tabs" class="phase-tabs" role="tablist" aria-label="記録モード切替"></div>
-
-        <form id="tx-form" class="card form-card">
-          <div class="form-group hidden" id="group-other-currency">
-            <label>通貨</label>
-            <div id="other-currency-chips" class="chip-grid"></div>
-          </div>
-
-          <div class="form-group" id="group-op-type">
-            <label for="op-type">操作の種類</label>
+      <!-- 画面1: 香港 / タイ クイック記録 -->
+      <section id="panel-quick" class="tab-panel active">
+        <form id="tx-form" class="card form-card compact-form">
+          <div class="form-group compact-group" id="group-op-type">
             <div id="op-type-chips" class="chip-grid"></div>
           </div>
 
-          <div class="form-group" id="group-from-account">
+          <div class="form-group compact-group" id="group-from-account">
             <label>支払元 / チャージ元</label>
             <div id="from-account-chips" class="chip-grid"></div>
           </div>
 
-          <div class="form-group hidden" id="group-move-scopes">
-            <div class="two-col">
-              <div>
-                <label for="move-from-scope">移動元</label>
-                <select id="move-from-scope" class="input-control"></select>
-              </div>
-              <div>
-                <label for="move-to-scope">移動先</label>
-                <select id="move-to-scope" class="input-control"></select>
-              </div>
-            </div>
-          </div>
-
-          <div class="form-group hidden" id="group-adjust-options">
-            <div class="two-col">
-              <div>
-                <label for="adjust-account">対象口座</label>
-                <select id="adjust-account" class="input-control"></select>
-              </div>
-              <div id="adjust-dir-wrap">
-                <label for="adjust-direction">増減</label>
-                <select id="adjust-direction" class="input-control">
-                  <option value="increase">増額（＋）</option>
-                  <option value="decrease">減額（−）</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
-          <div class="form-group">
+          <div class="form-group compact-group">
             <label for="tx-amount">金額 (<span id="amount-currency-label">HKD</span>)</label>
             <input
               id="tx-amount"
@@ -111,31 +71,32 @@
             />
           </div>
 
-          <div class="form-group" id="group-category">
+          <div class="form-group compact-group" id="group-category">
             <label>カテゴリー（任意）</label>
             <div id="category-chips" class="chip-grid"></div>
           </div>
 
-          <div class="form-group">
-            <label for="tx-memo">メモ（任意）</label>
-            <input id="tx-memo" type="text" class="input-control" placeholder="店名・内容など" />
+          <div class="form-group compact-group">
+            <input id="tx-memo" type="text" class="input-control" placeholder="メモ（店名・内容など任意）" />
           </div>
 
-          <div class="form-group">
-            <label for="tx-datetime">現地日時</label>
-            <div class="datetime-row">
+          <details class="dt-details">
+            <summary id="tx-datetime-summary">現地日時：現在時刻（タップで変更）</summary>
+            <div class="datetime-row" style="margin-top: 6px;">
               <input id="tx-datetime" type="datetime-local" class="input-control" required />
               <button type="button" id="btn-reset-now" class="btn-secondary btn-sm">現在時刻</button>
             </div>
-          </div>
+          </details>
 
           <button type="submit" class="btn-primary btn-block">記録する</button>
         </form>
+      </section>
 
-        <!-- 両替フェーズ用フォーム -->
-        <form id="exchange-form" class="card form-card hidden">
+      <!-- 画面2: 両替 -->
+      <section id="panel-exchange" class="tab-panel">
+        <form id="exchange-form" class="card form-card compact-form">
           <h2 class="section-title">一括両替・按分登録</h2>
-          <div class="two-col form-group">
+          <div class="two-col form-group compact-group">
             <div>
               <label for="ex-from-currency">変換元通貨</label>
               <select id="ex-from-currency" class="input-control"></select>
@@ -146,38 +107,41 @@
             </div>
           </div>
 
-          <div class="form-group">
+          <div class="form-group compact-group">
             <label>各区分の両替元金額（<span id="ex-from-label">HKD</span>）</label>
             <div id="ex-scope-inputs" class="three-col"></div>
           </div>
 
-          <div class="form-group">
+          <div class="form-group compact-group">
             <label for="ex-total-received">実際に受け取った総額（<span id="ex-to-label">THB</span>）</label>
             <input id="ex-total-received" type="number" inputmode="decimal" step="any" min="1" placeholder="例: 10000" class="input-control amount-input" required />
           </div>
 
           <div id="ex-balance-warning" class="warning-box hidden"></div>
-
           <div id="ex-preview-box" class="preview-box hidden"></div>
 
-          <div class="form-group">
-            <label for="ex-memo">メモ（任意）</label>
-            <input id="ex-memo" type="text" class="input-control" placeholder="両替所名など（例: 重慶大厦 / SuperRich）" />
+          <div class="form-group compact-group">
+            <input id="ex-memo" type="text" class="input-control" placeholder="メモ（両替所名など任意）" />
           </div>
 
-          <div class="form-group">
-            <label for="ex-datetime">現地日時</label>
-            <input id="ex-datetime" type="datetime-local" class="input-control" required />
-          </div>
+          <details class="dt-details">
+            <summary id="ex-datetime-summary">現地日時：現在時刻（タップで変更）</summary>
+            <div style="margin-top: 6px;">
+              <input id="ex-datetime" type="datetime-local" class="input-control" required />
+            </div>
+          </details>
 
           <button type="submit" class="btn-primary btn-block">一括両替を登録する</button>
         </form>
       </section>
 
-      <!-- タブ2: 履歴画面 -->
-      <section id="tab-history" class="tab-panel">
+      <!-- 画面3: 履歴 -->
+      <section id="panel-history" class="tab-panel">
         <div class="card filter-card">
-          <input id="history-search" type="search" class="input-control" placeholder="メモ・カテゴリー・操作で検索" />
+          <div class="history-top-actions">
+            <input id="history-search" type="search" class="input-control" placeholder="メモ・カテゴリー・操作で検索" />
+            <button id="btn-history-sync" type="button" class="btn-primary btn-sm">同期</button>
+          </div>
           <div class="two-col filter-row">
             <select id="history-filter-currency" class="input-control">
               <option value="ALL">すべての通貨</option>
@@ -190,14 +154,112 @@
         <div id="history-list" class="history-list"></div>
       </section>
 
-      <!-- タブ4: 設定・バックアップ -->
-      <section id="tab-settings" class="tab-panel">
+      <!-- 画面4: 設定（メンバー設定 ＋ 日本円/管理入力 ＋ 同期/バックアップ） -->
+      <section id="panel-settings" class="tab-panel">
+        <!-- メンバー名登録 & 端末利用者切り替え -->
         <div class="card form-card">
-          <h2 class="section-title">初期データ・シード</h2>
-          <p id="seed-octopus-help" class="help-text">利用可能な初期Octopus残高を重複チェック付きで登録します。</p>
-          <button id="btn-seed-octopus" type="button" class="btn-secondary btn-block">初期Octopus残高を登録</button>
+          <h2 class="section-title">メンバー・端末利用者設定</h2>
+          <div class="two-col form-group">
+            <div>
+              <label for="setting-member-a">メンバーAの名前</label>
+              <input id="setting-member-a" type="text" class="input-control" placeholder="自分" />
+            </div>
+            <div>
+              <label for="setting-member-b">メンバーBの名前</label>
+              <input id="setting-member-b" type="text" class="input-control" placeholder="同行者" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="setting-device-user">この端末の利用者（デフォルト口座）</label>
+            <select id="setting-device-user" class="input-control">
+              <option value="A">メンバーA</option>
+              <option value="B">メンバーB</option>
+            </select>
+          </div>
+          <button id="btn-save-members" type="button" class="btn-primary btn-block">メンバー設定を保存</button>
         </div>
 
+        <!-- 日本円・管理機能（折りたたみ） -->
+        <details class="card form-card" id="admin-input-details">
+          <summary class="section-summary">日本円（JPY）・初期残高・精算・ATM記録</summary>
+          <form id="admin-tx-form" style="margin-top: 12px;">
+            <div class="two-col form-group">
+              <div>
+                <label for="admin-currency">通貨</label>
+                <select id="admin-currency" class="input-control"></select>
+              </div>
+              <div>
+                <label for="admin-scope">資金区分</label>
+                <select id="admin-scope" class="input-control"></select>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="admin-op-type">操作の種類</label>
+              <select id="admin-op-type" class="input-control">
+                <option value="支払い">支払い</option>
+                <option value="ATM引き出し">ATM引き出し</option>
+                <option value="初期残高">初期残高</option>
+                <option value="資金移動">資金移動</option>
+                <option value="精算">精算</option>
+                <option value="残高調整">残高調整</option>
+              </select>
+            </div>
+
+            <div class="form-group" id="admin-group-from-account">
+              <label for="admin-from-account">支払元</label>
+              <select id="admin-from-account" class="input-control"></select>
+            </div>
+
+            <div class="form-group hidden" id="admin-group-move-scopes">
+              <div class="two-col">
+                <div>
+                  <label for="admin-move-from">移動元</label>
+                  <select id="admin-move-from" class="input-control"></select>
+                </div>
+                <div>
+                  <label for="admin-move-to">移動先</label>
+                  <select id="admin-move-to" class="input-control"></select>
+                </div>
+              </div>
+            </div>
+
+            <div class="form-group hidden" id="admin-group-adjust">
+              <div class="two-col">
+                <div>
+                  <label for="admin-adjust-account">対象口座</label>
+                  <select id="admin-adjust-account" class="input-control"></select>
+                </div>
+                <div id="admin-adjust-dir-wrap">
+                  <label for="admin-adjust-dir">増減</label>
+                  <select id="admin-adjust-dir" class="input-control">
+                    <option value="increase">増額（＋）</option>
+                    <option value="decrease">減額（−）</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="admin-amount">金額</label>
+              <input id="admin-amount" type="number" inputmode="decimal" step="any" min="0.01" placeholder="0" class="input-control amount-input" required />
+            </div>
+
+            <div class="form-group">
+              <label for="admin-memo">メモ（任意）</label>
+              <input id="admin-memo" type="text" class="input-control" placeholder="内容・備考" />
+            </div>
+
+            <div class="form-group">
+              <label for="admin-datetime">現地日時</label>
+              <input id="admin-datetime" type="datetime-local" class="input-control" required />
+            </div>
+
+            <button type="submit" class="btn-primary btn-block">管理取引を登録する</button>
+          </form>
+        </details>
+
+        <!-- GAS 同期設定 -->
         <div class="card form-card">
           <h2 class="section-title">GAS 同期設定</h2>
           <div class="form-group">
@@ -219,6 +281,14 @@
           </div>
         </div>
 
+        <!-- 初期シード -->
+        <div class="card form-card">
+          <h2 class="section-title">初期データ・シード</h2>
+          <p id="seed-octopus-help" class="help-text">利用可能な初期Octopus残高を重複チェック付きで登録します。</p>
+          <button id="btn-seed-octopus" type="button" class="btn-secondary btn-block">初期Octopus残高を登録</button>
+        </div>
+
+        <!-- バックアップ -->
         <div class="card form-card">
           <h2 class="section-title">JSONバックアップ・復元</h2>
           <p class="help-text">iOSのストレージ削除対策として定期バックアップを推奨します。</p>
@@ -234,11 +304,13 @@
       </section>
     </main>
 
-    <!-- 下部ナビゲーション -->
-    <nav class="bottom-nav" aria-label="メインメニュー">
-      <button type="button" class="nav-btn active" data-tab="tab-record">記録</button>
-      <button type="button" class="nav-btn" data-tab="tab-history">履歴</button>
-      <button type="button" class="nav-btn" data-tab="tab-settings">設定</button>
+    <!-- 固定ボトムナビゲーション（5タブ） -->
+    <nav id="bottom-nav" class="bottom-nav" aria-label="メインメニュー">
+      <button type="button" class="nav-btn active" data-bottom-tab="香港">香港</button>
+      <button type="button" class="nav-btn" data-bottom-tab="両替">両替</button>
+      <button type="button" class="nav-btn" data-bottom-tab="タイ">タイ</button>
+      <button type="button" class="nav-btn" data-bottom-tab="履歴">履歴</button>
+      <button type="button" class="nav-btn" data-bottom-tab="設定">設定</button>
     </nav>
   </div>
 

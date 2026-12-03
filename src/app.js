@@ -3,15 +3,18 @@
 import { APP_CONFIG } from '../config.js';
 import * as db from './db.js';
 import {
-  PHASE_TABS,
+  BOTTOM_TABS,
+  DEFAULT_MEMBER_SETTINGS,
   buildExchangeRecords,
   buildInitialOctopusSeedRecords,
   buildTransactionRecords,
   calculateAllBalances,
   calculateExchangeAllocation,
   formatAmount,
+  formatScopeLabel,
   fromDatetimeLocalValue,
   getCurrencyConfig,
+  getDefaultScopeForDevice,
   getPhaseTabConfig,
   markGroupDeleted,
   sortTransactionsDesc,
@@ -21,29 +24,51 @@ import {
 import { SyncClient } from './sync.js';
 
 const syncClient = new SyncClient({ db });
-const PHASE_STORAGE_KEY = 'travel_fund_phase_tab';
+const TAB_STORAGE_KEY = 'travel_fund_active_tab';
+const MEMBER_STORAGE_KEY = 'travel_fund_member_settings';
 
-function getSavedPhaseTab() {
+function loadSavedTab() {
   try {
-    const saved = localStorage.getItem(PHASE_STORAGE_KEY);
-    return PHASE_TABS.includes(saved) ? saved : '香港';
+    const saved = localStorage.getItem(TAB_STORAGE_KEY);
+    return BOTTOM_TABS.includes(saved) ? saved : '香港';
   } catch {
     return '香港';
   }
 }
 
+function loadMemberSettings() {
+  try {
+    const raw = localStorage.getItem(MEMBER_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_MEMBER_SETTINGS };
+    const parsed = JSON.parse(raw);
+    return {
+      memberAName: (parsed.memberAName || '').trim() || '自分',
+      memberBName: (parsed.memberBName || '').trim() || '同行者',
+      deviceUser: parsed.deviceUser === 'B' ? 'B' : 'A',
+    };
+  } catch {
+    return { ...DEFAULT_MEMBER_SETTINGS };
+  }
+}
+
+const memberSettingsInit = loadMemberSettings();
+
 const state = {
-  phaseTab: getSavedPhaseTab(),
-  currency: APP_CONFIG.currencies[0].code,
-  fundScope: APP_CONFIG.fundScopes[0],
+  activeTab: loadSavedTab(),
+  memberSettings: memberSettingsInit,
+  currency: 'HKD',
+  fundScope: getDefaultScopeForDevice(memberSettingsInit),
   opType: '支払い',
   fromAccount: '現金',
   category: '',
   transactions: [],
-  activeTab: 'tab-record',
 };
 
 const $ = (id) => document.getElementById(id);
+
+function scopeLabel(internalScope) {
+  return formatScopeLabel(internalScope, state.memberSettings);
+}
 
 let toastTimer = null;
 function showToast(msg, type = 'info') {
@@ -82,51 +107,37 @@ function renderPendingBadge() {
   badge.className = pendingCount > 0 ? 'pending-badge' : 'pending-badge zero';
 }
 
-function renderHeaderTabs() {
-  const curTabs = $('currency-tabs');
-  curTabs.innerHTML = '';
-  for (const c of APP_CONFIG.currencies) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `seg-btn ${state.currency === c.code ? 'active' : ''}`;
-    btn.textContent = c.label;
-    btn.onclick = () => {
-      state.currency = c.code;
-      const cfg = getCurrencyConfig(state.currency);
-      if (!cfg.paymentMethods.includes(state.fromAccount)) {
-        state.fromAccount = '現金';
-      }
-      if (state.opType === 'チャージ' && !cfg.accounts.includes('Octopus')) {
-        state.opType = '支払い';
-      }
-      renderHeaderTabs();
-      renderBalanceCard();
-      renderFormControls();
-    };
-    curTabs.appendChild(btn);
-  }
-
+function renderHeaderScopeTabs() {
+  const showScopes = state.activeTab === '香港' || state.activeTab === 'タイ';
   const scopeTabs = $('scope-tabs');
+  scopeTabs.classList.toggle('hidden', !showScopes);
+  if (!showScopes) return;
+
   scopeTabs.innerHTML = '';
   for (const s of APP_CONFIG.fundScopes) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `seg-btn ${state.fundScope === s ? 'active' : ''}`;
-    btn.textContent = s;
+    btn.textContent = scopeLabel(s);
     btn.onclick = () => {
       state.fundScope = s;
-      renderHeaderTabs();
+      renderHeaderScopeTabs();
       renderBalanceCard();
-      renderFormControls();
+      renderQuickFormControls();
     };
     scopeTabs.appendChild(btn);
   }
 }
 
 function renderBalanceCard() {
+  const showBalance = state.activeTab === '香港' || state.activeTab === 'タイ';
+  const card = $('balance-card');
+  card.classList.toggle('hidden', !showBalance);
+  if (!showBalance) return;
+
   const all = calculateAllBalances(state.transactions);
   const curBalances = all[state.currency] || {};
-  $('balance-label').textContent = `${state.currency} 残高一覧（選択中: ${state.fundScope}）`;
+  $('balance-label').textContent = `${state.currency} 残高（入力中: ${scopeLabel(state.fundScope)}）`;
 
   const container = $('balance-values');
   container.innerHTML = '';
@@ -134,37 +145,34 @@ function renderBalanceCard() {
   const [selfScope = '自分', companionScope = '同行者', sharedScope = '共同'] = APP_CONFIG.fundScopes;
   const mainScopes = [selfScope, sharedScope];
 
-  // 1行目: 自分 現金 | 共同 現金
   for (const sc of mainScopes) {
     const val = curBalances[sc]?.['現金'] ?? 0;
     container.appendChild(
-      createBalanceItem(`${sc} 現金`, formatAmount(val, state.currency), sc === state.fundScope)
+      createBalanceItem(`${scopeLabel(sc)} 現金`, formatAmount(val, state.currency), sc === state.fundScope)
     );
   }
 
-  // 2行目 (HKD等 Octopusあり): 自分 Octopus | 共同 Octopus
   if (cfg.accounts.includes('Octopus')) {
     for (const sc of mainScopes) {
       const val = curBalances[sc]?.['Octopus'] ?? 0;
       container.appendChild(
-        createBalanceItem(`${sc} Octopus`, formatAmount(val, state.currency), sc === state.fundScope)
+        createBalanceItem(`${scopeLabel(sc)} Octopus`, formatAmount(val, state.currency), sc === state.fundScope)
       );
     }
   }
 
-  // サブ表示: 同行者残高
-  let subBar = container.parentElement.querySelector('.balance-companion-bar');
+  let subBar = card.querySelector('.balance-companion-bar');
   if (!subBar) {
     subBar = document.createElement('div');
     subBar.className = 'balance-companion-bar';
-    container.parentElement.appendChild(subBar);
+    card.appendChild(subBar);
   }
   const compCash = formatAmount(curBalances[companionScope]?.['現金'] ?? 0, state.currency);
   if (cfg.accounts.includes('Octopus')) {
     const compOct = formatAmount(curBalances[companionScope]?.['Octopus'] ?? 0, state.currency);
-    subBar.textContent = `${companionScope}：現金 ${compCash} / Oct ${compOct}`;
+    subBar.textContent = `${scopeLabel(companionScope)}：現金 ${compCash} / Oct ${compOct}`;
   } else {
-    subBar.textContent = `${companionScope}：現金 ${compCash}`;
+    subBar.textContent = `${scopeLabel(companionScope)}：現金 ${compCash}`;
   }
   subBar.classList.toggle('active-scope', companionScope === state.fundScope);
 }
@@ -176,145 +184,88 @@ function createBalanceItem(label, valueText, isActiveScope = false) {
   return div;
 }
 
-function renderPhaseTabs() {
-  const container = $('phase-tabs');
-  container.innerHTML = '';
-  for (const phase of PHASE_TABS) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `phase-btn ${state.phaseTab === phase ? 'active' : ''}`;
-    btn.textContent = phase;
-    btn.onclick = () => selectPhaseTab(phase, true);
-    container.appendChild(btn);
-  }
-}
-
-function selectPhaseTab(phase, persist = true) {
-  state.phaseTab = PHASE_TABS.includes(phase) ? phase : '香港';
+function selectBottomTab(tab, persist = true) {
+  state.activeTab = BOTTOM_TABS.includes(tab) ? tab : '香港';
   if (persist) {
     try {
-      localStorage.setItem(PHASE_STORAGE_KEY, state.phaseTab);
+      localStorage.setItem(TAB_STORAGE_KEY, state.activeTab);
     } catch {}
   }
 
-  const phaseCfg = getPhaseTabConfig(state.phaseTab);
-  if (phaseCfg.fixedCurrency) {
-    state.currency = phaseCfg.fixedCurrency;
-  } else if (state.phaseTab === 'その他') {
-    state.currency = phaseCfg.defaultCurrency;
+  document.querySelectorAll('#bottom-nav .nav-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.bottomTab === state.activeTab);
+  });
+
+  const isQuick = state.activeTab === '香港' || state.activeTab === 'タイ';
+  $('panel-quick').classList.toggle('active', isQuick);
+  $('panel-exchange').classList.toggle('active', state.activeTab === '両替');
+  $('panel-history').classList.toggle('active', state.activeTab === '履歴');
+  $('panel-settings').classList.toggle('active', state.activeTab === '設定');
+
+  const tabCfg = getPhaseTabConfig(state.activeTab);
+  if (tabCfg.fixedCurrency) {
+    state.currency = tabCfg.fixedCurrency;
   }
-  state.opType = phaseCfg.defaultOp;
+  if (isQuick) {
+    state.opType = tabCfg.defaultOp;
+    renderQuickFormControls();
+  }
 
-  $('tx-form').classList.toggle('hidden', phaseCfg.isExchange);
-  $('exchange-form').classList.toggle('hidden', !phaseCfg.isExchange);
-
-  renderPhaseTabs();
-  renderHeaderTabs();
+  renderHeaderScopeTabs();
   renderBalanceCard();
-  renderFormControls();
 }
 
-function renderFormControls() {
-  const phaseCfg = getPhaseTabConfig(state.phaseTab);
+function renderQuickFormControls() {
+  const tabCfg = getPhaseTabConfig(state.activeTab);
   const cfg = getCurrencyConfig(state.currency);
   $('amount-currency-label').textContent = state.currency;
 
-  // 「その他」タブ時の通貨選択チップ
-  $('group-other-currency').classList.toggle('hidden', phaseCfg.hideCurrencySelector);
-  if (!phaseCfg.hideCurrencySelector) {
-    const curContainer = $('other-currency-chips');
-    curContainer.innerHTML = '';
-    for (const c of APP_CONFIG.currencies) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `chip ${state.currency === c.code ? 'active' : ''}`;
-      btn.textContent = c.label;
-      btn.onclick = () => {
-        state.currency = c.code;
-        renderHeaderTabs();
-        renderBalanceCard();
-        renderFormControls();
-      };
-      curContainer.appendChild(btn);
-    }
-  }
-
-  // 操作種別チップ（タイ・両替は固定のため非表示、香港は支払い/チャージ）
-  const showOpGroup = phaseCfg.allowedOps.length > 1;
+  // 香港のみ 支払い / チャージ 切替を表示、タイは 支払い 固定で非表示
+  const showOpGroup = tabCfg.allowedOps.length > 1;
   $('group-op-type').classList.toggle('hidden', !showOpGroup);
-  if (!phaseCfg.allowedOps.includes(state.opType)) {
-    state.opType = phaseCfg.defaultOp;
+  if (!tabCfg.allowedOps.includes(state.opType)) {
+    state.opType = tabCfg.defaultOp;
   }
   if (showOpGroup) {
     const opContainer = $('op-type-chips');
     opContainer.innerHTML = '';
-    for (const op of phaseCfg.allowedOps) {
-      if (op === 'チャージ' && !cfg.accounts.includes('Octopus')) continue;
+    for (const op of tabCfg.allowedOps) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `chip ${state.opType === op ? 'active' : ''}`;
-      btn.textContent = op;
+      btn.textContent = op === 'チャージ' ? 'チャージ（現金→Oct）' : op;
       btn.onclick = () => {
         state.opType = op;
         if (op === 'チャージ' && !['現金', 'クレカ'].includes(state.fromAccount)) {
           state.fromAccount = '現金';
         }
-        if (op === '支払い' && !cfg.paymentMethods.includes(state.fromAccount)) {
-          state.fromAccount = '現金';
-        }
-        renderFormControls();
+        renderQuickFormControls();
       };
       opContainer.appendChild(btn);
     }
   }
 
-  // 支払元 / チャージ元チップ（タイはOctopus非表示）
-  const showFromAccount = state.opType === '支払い' || state.opType === 'チャージ';
-  $('group-from-account').classList.toggle('hidden', !showFromAccount);
-  if (showFromAccount) {
-    let methods = state.opType === 'チャージ' ? ['現金', 'クレカ'] : cfg.paymentMethods;
-    if (phaseCfg.hideOctopus) {
-      methods = methods.filter((m) => m !== 'Octopus');
-    }
-    if (!methods.includes(state.fromAccount)) state.fromAccount = methods[0];
-    const fromContainer = $('from-account-chips');
-    fromContainer.innerHTML = '';
-    for (const m of methods) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `chip ${state.fromAccount === m ? 'active' : ''}`;
-      btn.textContent = m;
-      btn.onclick = () => {
-        state.fromAccount = m;
-        renderFormControls();
-      };
-      fromContainer.appendChild(btn);
-    }
+  // 支払元 / チャージ元チップ（タイではOctopus完全非表示）
+  let methods = state.opType === 'チャージ' ? ['現金', 'クレカ'] : cfg.paymentMethods;
+  if (tabCfg.hideOctopus) {
+    methods = methods.filter((m) => m !== 'Octopus');
+  }
+  if (!methods.includes(state.fromAccount)) state.fromAccount = methods[0];
+  const fromContainer = $('from-account-chips');
+  fromContainer.innerHTML = '';
+  for (const m of methods) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `chip ${state.fromAccount === m ? 'active' : ''}`;
+    btn.textContent = m;
+    btn.onclick = () => {
+      state.fromAccount = m;
+      renderQuickFormControls();
+    };
+    fromContainer.appendChild(btn);
   }
 
-  // 資金移動・精算オプション
-  const showMove = state.opType === '資金移動' || state.opType === '精算';
-  $('group-move-scopes').classList.toggle('hidden', !showMove);
-  if (showMove) {
-    const fromSel = $('move-from-scope');
-    const toSel = $('move-to-scope');
-    fromSel.innerHTML = APP_CONFIG.fundScopes.map((s) => `<option value="${s}">${s}</option>`).join('');
-    toSel.innerHTML = APP_CONFIG.fundScopes.map((s) => `<option value="${s}">${s}</option>`).join('');
-    fromSel.value = state.fundScope;
-    const other = APP_CONFIG.fundScopes.find((s) => s !== state.fundScope) || APP_CONFIG.fundScopes[0];
-    toSel.value = other;
-  }
-
-  // 残高調整・初期残高オプション
-  const showAdjust = state.opType === '残高調整' || state.opType === '初期残高';
-  $('group-adjust-options').classList.toggle('hidden', !showAdjust);
-  if (showAdjust) {
-    const accSel = $('adjust-account');
-    accSel.innerHTML = cfg.accounts.map((a) => `<option value="${a}">${a}</option>`).join('');
-    $('adjust-dir-wrap').classList.toggle('hidden', state.opType !== '残高調整');
-  }
-
-  // カテゴリー（支払い時のみ表示）
+  // カテゴリー（支払い時のみ）
   const showCategory = state.opType === '支払い';
   $('group-category').classList.toggle('hidden', !showCategory);
   if (showCategory) {
@@ -327,7 +278,7 @@ function renderFormControls() {
       btn.textContent = cat;
       btn.onclick = () => {
         state.category = state.category === cat ? '' : cat;
-        renderFormControls();
+        renderQuickFormControls();
       };
       catContainer.appendChild(btn);
     }
@@ -335,24 +286,53 @@ function renderFormControls() {
 }
 
 function resetFormDatetime() {
-  $('tx-datetime').value = toDatetimeLocalValue(toLocalISOString());
-  $('ex-datetime').value = toDatetimeLocalValue(toLocalISOString());
+  const val = toDatetimeLocalValue(toLocalISOString());
+  $('tx-datetime').value = val;
+  $('ex-datetime').value = val;
+  $('admin-datetime').value = val;
 }
 
-async function tryAutoSync(silent = false) {
+async function syncTwoWay(silent = false) {
+  if (!navigator.onLine) return;
+  try {
+    const res = await syncClient.syncAll();
+    if (res.unconfigured) {
+      if (!silent) showToast('設定タブでGAS URLとトークンを設定してください', 'error');
+      return;
+    }
+    if (res.ok) {
+      await reloadTransactions();
+      const last = await db.getSetting('lastSyncAt', '');
+      if (last) $('last-sync-info').textContent = `最終同期: ${new Date(last).toLocaleString('ja-JP')}`;
+      if (!silent) {
+        showToast(`同期完了（送信${res.pushed}件 / 取得${res.pulled}件）`, 'success');
+      }
+    }
+  } catch (err) {
+    if (!silent) showToast(`同期エラー: ${err.message}`, 'error');
+  }
+}
+
+async function tryAutoPushOnly() {
   if (!navigator.onLine) return;
   try {
     const res = await syncClient.pushPending();
     if (res.ok && res.pushed > 0) {
       await reloadTransactions();
-      if (!silent) showToast(`同期完了 (${res.pushed}件)`, 'success');
-    } else if (!silent && res.unconfigured) {
-      showToast('設定画面でGAS URLとトークンを設定してください', 'error');
-    } else if (!silent && res.ok) {
-      showToast('未同期データはありません', 'info');
     }
-  } catch (err) {
-    if (!silent) showToast(`同期エラー: ${err.message}`, 'error');
+  } catch {
+    // オフラインキューに保持されるためサイレント
+  }
+}
+
+function renderExchangeScopeInputs() {
+  const scopeWrap = $('ex-scope-inputs');
+  scopeWrap.innerHTML = '';
+  for (const scope of APP_CONFIG.fundScopes) {
+    const div = document.createElement('div');
+    div.innerHTML = `<span class="mini-label">${escapeHtml(scopeLabel(scope))}</span><input type="number" data-ex-scope="${escapeHtml(scope)}" inputmode="decimal" step="any" min="0" value="0" class="input-control" />`;
+    div.querySelector('input').addEventListener('input', updateExchangePreview);
+    scopeWrap.appendChild(div);
   }
 }
 
@@ -365,19 +345,10 @@ function initExchangeTab() {
   fromSel.value = 'HKD';
   toSel.value = 'THB';
 
-  const onInputChange = () => updateExchangePreview();
-  fromSel.addEventListener('change', onInputChange);
-  toSel.addEventListener('change', onInputChange);
-  $('ex-total-received').addEventListener('input', onInputChange);
-
-  const scopeWrap = $('ex-scope-inputs');
-  scopeWrap.innerHTML = '';
-  for (const scope of APP_CONFIG.fundScopes) {
-    const div = document.createElement('div');
-    div.innerHTML = `<span class="mini-label">${escapeHtml(scope)}</span><input type="number" data-ex-scope="${escapeHtml(scope)}" inputmode="decimal" step="any" min="0" value="0" class="input-control" />`;
-    div.querySelector('input').addEventListener('input', onInputChange);
-    scopeWrap.appendChild(div);
-  }
+  fromSel.addEventListener('change', updateExchangePreview);
+  toSel.addEventListener('change', updateExchangePreview);
+  $('ex-total-received').addEventListener('input', updateExchangePreview);
+  renderExchangeScopeInputs();
 }
 
 function getExchangeContributions(container = document) {
@@ -398,13 +369,12 @@ function updateExchangePreview() {
   const contributions = getExchangeContributions($('ex-scope-inputs'));
   const totalReceived = Number($('ex-total-received').value) || 0;
 
-  // 残高超過チェック
   const allBalances = calculateAllBalances(state.transactions);
   const warnings = [];
   for (const s of APP_CONFIG.fundScopes) {
     const cashBal = allBalances[fromCur]?.[s]?.['現金'] ?? 0;
     if (contributions[s] > cashBal) {
-      warnings.push(`${s}の入力額(${contributions[s]})が現在の現金残高(${cashBal} ${fromCur})を超えています`);
+      warnings.push(`${scopeLabel(s)}の入力額(${contributions[s]})が現在の現金残高(${cashBal} ${fromCur})を超えています`);
     }
   }
   const warnBox = $('ex-balance-warning');
@@ -432,7 +402,7 @@ function updateExchangePreview() {
       const pct = (calc.ratios[s] * 100).toFixed(1);
       const remMark = calc.remainderTarget === s && calc.remainder !== 0 ? ` (端数+${calc.remainder})` : '';
       lines.push(
-        `<div class="preview-row"><span>${s} (${pct}%)</span><strong>${calc.allocated[s]} ${toCur}${remMark}</strong></div>`
+        `<div class="preview-row"><span>${escapeHtml(scopeLabel(s))} (${pct}%)</span><strong>${calc.allocated[s]} ${toCur}${remMark}</strong></div>`
       );
     }
     previewBox.innerHTML = lines.join('');
@@ -442,18 +412,26 @@ function updateExchangePreview() {
   }
 }
 
+function renderHistoryFilterOptions() {
+  const scopeSel = $('history-filter-scope');
+  const currentVal = scopeSel.value || 'ALL';
+  scopeSel.innerHTML = '<option value="ALL">すべての区分</option>';
+  for (const s of APP_CONFIG.fundScopes) {
+    scopeSel.innerHTML += `<option value="${s}">${escapeHtml(scopeLabel(s))}</option>`;
+  }
+  scopeSel.value = currentVal;
+}
+
 function initHistoryFilters() {
   const curSel = $('history-filter-currency');
   for (const c of APP_CONFIG.currencies) {
     curSel.innerHTML += `<option value="${c.code}">${c.label}</option>`;
   }
-  const scopeSel = $('history-filter-scope');
-  for (const s of APP_CONFIG.fundScopes) {
-    scopeSel.innerHTML += `<option value="${s}">${s}</option>`;
-  }
+  renderHistoryFilterOptions();
   $('history-search').addEventListener('input', renderHistory);
   curSel.addEventListener('change', renderHistory);
-  scopeSel.addEventListener('change', renderHistory);
+  $('history-filter-scope').addEventListener('change', renderHistory);
+  $('btn-history-sync').onclick = () => syncTwoWay(false);
 }
 
 function renderHistory() {
@@ -466,7 +444,6 @@ function renderHistory() {
     state.transactions.filter((tx) => tx && tx.is_deleted !== true && tx.is_deleted !== 'TRUE')
   );
 
-  // group_id 単位でまとめる
   const groups = new Map();
   for (const tx of active) {
     const gid = tx.group_id || tx.id;
@@ -480,7 +457,7 @@ function renderHistory() {
     const matchCur = fCur === 'ALL' || rows.some((r) => r.currency === fCur);
     const matchScope = fScope === 'ALL' || rows.some((r) => r.fund_scope === fScope);
     const searchTarget = rows
-      .map((r) => `${r.op_type} ${r.category} ${r.memo} ${r.fund_scope} ${r.currency}`)
+      .map((r) => `${r.op_type} ${r.category} ${r.memo} ${r.fund_scope} ${scopeLabel(r.fund_scope)} ${r.currency}`)
       .join(' ')
       .toLowerCase();
     const matchQ = !q || searchTarget.includes(q);
@@ -502,7 +479,7 @@ function renderHistory() {
     div.onclick = () => openEditModal(gid, rows);
 
     const dtLabel = (first.tx_datetime || '').slice(0, 16).replace('T', ' ');
-    let titleHtml = `${first.op_type}`;
+    let titleHtml = `${escapeHtml(first.op_type)}`;
     let amountHtml = '';
 
     if (first.op_type === '両替') {
@@ -517,12 +494,12 @@ function renderHistory() {
     } else if (rows.length > 1 && (first.op_type === '資金移動' || first.op_type === '精算')) {
       const outRow = rows.find((r) => r.to_account === '外部') || first;
       const inRow = rows.find((r) => r.from_account === '外部') || first;
-      titleHtml = `${first.op_type} (${outRow.fund_scope}→${inRow.fund_scope})`;
+      titleHtml = `${escapeHtml(first.op_type)} (${escapeHtml(scopeLabel(outRow.fund_scope))}→${escapeHtml(scopeLabel(inRow.fund_scope))})`;
       amountHtml = formatAmount(first.amount, first.currency);
     } else {
-      const catTag = first.category ? `<span class="tag">${first.category}</span>` : '';
-      const accTag = `<span class="tag">${first.from_account}→${first.to_account}</span>`;
-      titleHtml = `${first.op_type} (${first.fund_scope}) ${catTag} ${accTag}`;
+      const catTag = first.category ? `<span class="tag">${escapeHtml(first.category)}</span>` : '';
+      const accTag = `<span class="tag">${escapeHtml(first.from_account)}→${escapeHtml(first.to_account)}</span>`;
+      titleHtml = `${escapeHtml(first.op_type)} (${escapeHtml(scopeLabel(first.fund_scope))}) ${catTag} ${accTag}`;
       amountHtml = formatAmount(first.amount, first.currency);
     }
 
@@ -563,7 +540,7 @@ function openEditModal(gid, rows) {
     const scopeInputsHtml = APP_CONFIG.fundScopes
       .map(
         (s) =>
-          `<div><span class="mini-label">${escapeHtml(s)}</span><input type="number" data-ex-scope="${escapeHtml(s)}" inputmode="decimal" step="any" min="0" value="${byScope[s] ?? 0}" class="input-control" /></div>`
+          `<div><span class="mini-label">${escapeHtml(scopeLabel(s))}</span><input type="number" data-ex-scope="${escapeHtml(s)}" inputmode="decimal" step="any" min="0" value="${byScope[s] ?? 0}" class="input-control" /></div>`
       )
       .join('');
 
@@ -610,7 +587,7 @@ function openEditModal(gid, rows) {
         closeEditModal();
         await reloadTransactions();
         showToast('一括両替を更新しました', 'success');
-        await tryAutoSync(true);
+        await tryAutoPushOnly();
       } catch (err) {
         showToast(err.message, 'error');
       }
@@ -666,7 +643,7 @@ function openEditModal(gid, rows) {
       closeEditModal();
       await reloadTransactions();
       showToast('取引を更新しました', 'success');
-      await tryAutoSync(true);
+      await tryAutoPushOnly();
     };
   }
 
@@ -676,7 +653,7 @@ function openEditModal(gid, rows) {
     closeEditModal();
     await reloadTransactions();
     showToast('取引を削除しました（論理削除）', 'success');
-    await tryAutoSync(true);
+    await tryAutoPushOnly();
   };
 }
 
@@ -684,11 +661,121 @@ function closeEditModal() {
   $('edit-modal').classList.add('hidden');
 }
 
-async function initSettingsTab() {
+function refreshMemberUILabels() {
   const seedSummary = APP_CONFIG.initialOctopusSeeds
-    .map((s) => `${s.fund_scope}${s.amount}`)
+    .map((s) => `${scopeLabel(s.fund_scope)}${s.amount}`)
     .join(' / ');
   $('seed-octopus-help').textContent = `利用可能な初期Octopus残高（${seedSummary} HKD）を重複チェック付きで登録します。`;
+
+  const devSel = $('setting-device-user');
+  devSel.options[0].textContent = `メンバーA（${scopeLabel('自分')}）`;
+  devSel.options[1].textContent = `メンバーB（${scopeLabel('同行者')}）`;
+
+  renderHeaderScopeTabs();
+  renderBalanceCard();
+  renderExchangeScopeInputs();
+  renderHistoryFilterOptions();
+  renderAdminFormOptions();
+  renderHistory();
+}
+
+function renderAdminFormOptions() {
+  const curSel = $('admin-currency');
+  if (curSel.options.length === 0) {
+    curSel.innerHTML = APP_CONFIG.currencies.map((c) => `<option value="${c.code}">${c.label}</option>`).join('');
+    curSel.value = 'JPY';
+  }
+
+  const scopeSel = $('admin-scope');
+  const prevScope = scopeSel.value || state.fundScope;
+  scopeSel.innerHTML = APP_CONFIG.fundScopes
+    .map((s) => `<option value="${s}">${escapeHtml(scopeLabel(s))}</option>`)
+    .join('');
+  scopeSel.value = APP_CONFIG.fundScopes.includes(prevScope) ? prevScope : state.fundScope;
+
+  const moveFrom = $('admin-move-from');
+  const moveTo = $('admin-move-to');
+  moveFrom.innerHTML = APP_CONFIG.fundScopes.map((s) => `<option value="${s}">${escapeHtml(scopeLabel(s))}</option>`).join('');
+  moveTo.innerHTML = APP_CONFIG.fundScopes.map((s) => `<option value="${s}">${escapeHtml(scopeLabel(s))}</option>`).join('');
+  moveFrom.value = state.fundScope;
+  moveTo.value = APP_CONFIG.fundScopes.find((s) => s !== state.fundScope) || APP_CONFIG.fundScopes[0];
+
+  updateAdminFormVisibility();
+}
+
+function updateAdminFormVisibility() {
+  const cur = $('admin-currency').value || 'JPY';
+  const op = $('admin-op-type').value;
+  const cfg = getCurrencyConfig(cur);
+
+  $('admin-group-from-account').classList.toggle('hidden', op !== '支払い');
+  if (op === '支払い') {
+    $('admin-from-account').innerHTML = cfg.paymentMethods.map((m) => `<option value="${m}">${m}</option>`).join('');
+  }
+
+  $('admin-group-move-scopes').classList.toggle('hidden', op !== '資金移動' && op !== '精算');
+  const showAdjust = op === '残高調整' || op === '初期残高';
+  $('admin-group-adjust').classList.toggle('hidden', !showAdjust);
+  if (showAdjust) {
+    $('admin-adjust-account').innerHTML = cfg.accounts.map((a) => `<option value="${a}">${a}</option>`).join('');
+    $('admin-adjust-dir-wrap').classList.toggle('hidden', op !== '残高調整');
+  }
+}
+
+async function initSettingsTab() {
+  $('setting-member-a').value = state.memberSettings.memberAName;
+  $('setting-member-b').value = state.memberSettings.memberBName;
+  $('setting-device-user').value = state.memberSettings.deviceUser;
+  refreshMemberUILabels();
+
+  $('btn-save-members').onclick = () => {
+    const next = {
+      memberAName: $('setting-member-a').value.trim() || '自分',
+      memberBName: $('setting-member-b').value.trim() || '同行者',
+      deviceUser: $('setting-device-user').value === 'B' ? 'B' : 'A',
+    };
+    state.memberSettings = next;
+    state.fundScope = getDefaultScopeForDevice(next);
+    try {
+      localStorage.setItem(MEMBER_STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+    refreshMemberUILabels();
+    showToast('メンバー設定を保存しました', 'success');
+  };
+
+  $('admin-currency').addEventListener('change', updateAdminFormVisibility);
+  $('admin-op-type').addEventListener('change', updateAdminFormVisibility);
+  $('admin-tx-form').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const op = $('admin-op-type').value;
+      const cur = $('admin-currency').value;
+      const scope = $('admin-scope').value;
+      const records = buildTransactionRecords({
+        op_type: op,
+        currency: cur,
+        fund_scope: scope,
+        from_account: $('admin-from-account').value,
+        from_scope: $('admin-move-from').value,
+        to_scope: $('admin-move-to').value,
+        target_account: $('admin-adjust-account').value,
+        adjust_direction: $('admin-adjust-dir').value,
+        to_account: $('admin-adjust-account').value,
+        amount: $('admin-amount').value,
+        memo: $('admin-memo').value,
+        tx_datetime: fromDatetimeLocalValue($('admin-datetime').value),
+      });
+      await db.upsertTransactions(records);
+      $('admin-amount').value = '';
+      $('admin-memo').value = '';
+      resetFormDatetime();
+      await reloadTransactions();
+      showToast('管理取引を登録しました', 'success');
+      await tryAutoPushOnly();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
 
   $('setting-gas-url').value = await db.getSetting('gasUrl', '');
   $('setting-api-token').value = await db.getSetting('apiToken', '');
@@ -700,7 +787,7 @@ async function initSettingsTab() {
   $('btn-save-settings').onclick = async () => {
     await db.setSetting('gasUrl', $('setting-gas-url').value.trim());
     await db.setSetting('apiToken', $('setting-api-token').value.trim());
-    showToast('設定を保存しました', 'success');
+    showToast('GAS設定を保存しました', 'success');
   };
 
   $('btn-test-connection').onclick = async () => {
@@ -723,13 +810,17 @@ async function initSettingsTab() {
     await db.upsertTransactions(records);
     await reloadTransactions();
     showToast(`初期Octopus残高を${records.length}件登録しました`, 'success');
-    await tryAutoSync(true);
+    await tryAutoPushOnly();
   };
 
   $('btn-manual-push').onclick = async () => {
-    await tryAutoSync(false);
-    const last = await db.getSetting('lastSyncAt', '');
-    if (last) $('last-sync-info').textContent = `最終同期: ${new Date(last).toLocaleString('ja-JP')}`;
+    try {
+      const res = await syncClient.pushPending();
+      await reloadTransactions();
+      showToast(res.pushed ? `Push完了 (${res.pushed}件)` : '未同期データはありません', 'success');
+    } catch (err) {
+      showToast(`Push失敗: ${err.message}`, 'error');
+    }
   };
 
   $('btn-manual-pull').onclick = async () => {
@@ -790,16 +881,8 @@ async function buildBackupPayload() {
 }
 
 function initNavigation() {
-  const navBtns = document.querySelectorAll('.nav-btn');
-  navBtns.forEach((btn) => {
-    btn.onclick = () => {
-      const target = btn.dataset.tab;
-      state.activeTab = target;
-      navBtns.forEach((b) => b.classList.toggle('active', b === btn));
-      document.querySelectorAll('.tab-panel').forEach((p) => {
-        p.classList.toggle('active', p.id === target);
-      });
-    };
+  document.querySelectorAll('#bottom-nav .nav-btn').forEach((btn) => {
+    btn.onclick = () => selectBottomTab(btn.dataset.bottomTab, true);
   });
 }
 
@@ -814,11 +897,6 @@ function initForms() {
         currency: state.currency,
         fund_scope: state.fundScope,
         from_account: state.fromAccount,
-        from_scope: $('move-from-scope').value,
-        to_scope: $('move-to-scope').value,
-        target_account: $('adjust-account').value,
-        adjust_direction: $('adjust-direction').value,
-        to_account: $('adjust-account').value,
         amount: $('tx-amount').value,
         category: state.opType === '支払い' ? state.category : '',
         memo: $('tx-memo').value,
@@ -830,12 +908,11 @@ function initForms() {
       $('tx-memo').value = '';
       state.category = '';
       resetFormDatetime();
-      renderFormControls();
+      renderQuickFormControls();
       await reloadTransactions();
       showToast('ローカルに記録しました', 'success');
 
-      // オンライン時は自動送信
-      await tryAutoSync(true);
+      await tryAutoPushOnly();
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -863,7 +940,7 @@ function initForms() {
       await reloadTransactions();
       showToast(`一括両替を登録しました (${records.length}行)`, 'success');
 
-      await tryAutoSync(true);
+      await tryAutoPushOnly();
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -885,25 +962,25 @@ async function bootstrap() {
   updateNetworkStatus();
   window.addEventListener('online', () => {
     updateNetworkStatus();
-    tryAutoSync(true);
+    syncTwoWay(true);
   });
   window.addEventListener('offline', updateNetworkStatus);
 
-  $('header-sync-btn').onclick = () => tryAutoSync(false);
+  $('header-sync-btn').onclick = () => syncTwoWay(false);
   $('edit-modal-close').onclick = closeEditModal;
 
   initNavigation();
-  selectPhaseTab(state.phaseTab, false);
   initExchangeTab();
   initHistoryFilters();
   initForms();
   resetFormDatetime();
   await initSettingsTab();
+  selectBottomTab(state.activeTab, false);
   await reloadTransactions();
   await registerServiceWorker();
 
-  // アプリ起動時のオンライン自動同期
-  await tryAutoSync(true);
+  // アプリ起動時の双方向同期（Push & Pull）
+  await syncTwoWay(true);
 }
 
 bootstrap();

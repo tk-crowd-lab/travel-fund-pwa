@@ -6,12 +6,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  BOTTOM_TABS,
   buildExchangeRecords,
   buildInitialOctopusSeedRecords,
   buildTransactionRecords,
   calculateAllBalances,
   calculateCardSummary,
   calculateExchangeAllocation,
+  formatScopeLabel,
+  getDefaultScopeForDevice,
   getPhaseTabConfig,
   markGroupDeleted,
   sortTransactionsDesc,
@@ -359,9 +362,63 @@ test('履歴の新しい順（降順）ソートとフェーズ別タブマッ�
   const ex = getPhaseTabConfig('両替');
   assert.equal(ex.isExchange, true);
 
-  const other = getPhaseTabConfig('その他');
+  assert.deepEqual(BOTTOM_TABS, ['香港', '両替', 'タイ', '履歴', '設定']);
+
+  const other = getPhaseTabConfig('設定');
   assert.equal(other.defaultCurrency, 'JPY');
   assert.equal(other.hideCurrencySelector, false);
+});
+
+test('2人運用：メンバー表示名マッピング・端末利用者デフォルト・2台間双方向同期', async () => {
+  const settingsB = { memberAName: 'タケハル', memberBName: 'アリス', deviceUser: 'B' };
+  assert.equal(formatScopeLabel('自分', settingsB), 'タケハル');
+  assert.equal(formatScopeLabel('同行者', settingsB), 'アリス');
+  assert.equal(formatScopeLabel('共同', settingsB), '共同');
+  assert.equal(getDefaultScopeForDevice(settingsB), '同行者');
+  assert.equal(getDefaultScopeForDevice({ ...settingsB, deviceUser: 'A' }), '自分');
+
+  // 2台間同期テスト（端末Aが記録→GASへPush→端末BがsyncAll()で取得）
+  const gas = createGasRuntime('TEST_TOKEN');
+  const dbA = createInMemoryDB();
+  await dbA.setSetting('gasUrl', 'https://script.google.com/macros/s/mock/exec');
+  await dbA.setSetting('apiToken', 'TEST_TOKEN');
+  const syncA = new SyncClient({ db: dbA, fetchImpl: gas.fetchImpl });
+
+  const dbB = createInMemoryDB();
+  await dbB.setSetting('gasUrl', 'https://script.google.com/macros/s/mock/exec');
+  await dbB.setSetting('apiToken', 'TEST_TOKEN');
+  const syncB = new SyncClient({ db: dbB, fetchImpl: gas.fetchImpl });
+
+  const txFromA = buildTransactionRecords({
+    op_type: '支払い',
+    currency: 'HKD',
+    fund_scope: '自分',
+    from_account: '現金',
+    amount: 120,
+    memo: '端末Aからの記録',
+  });
+  await dbA.upsertTransactions(txFromA);
+  await syncA.syncAll();
+
+  // 端末Bにも未同期のローカル取引がある状態で syncAll() を実行
+  const txFromB = buildTransactionRecords({
+    op_type: '支払い',
+    currency: 'HKD',
+    fund_scope: '同行者',
+    from_account: '現金',
+    amount: 80,
+    memo: '端末Bからの記録',
+  });
+  await dbB.upsertTransactions(txFromB);
+  const resB = await syncB.syncAll();
+  assert.equal(resB.ok, true);
+  assert.equal(resB.pushed, 1);
+  assert.equal(resB.pulled, 2);
+
+  const allInB = await dbB.getAllTransactions();
+  assert.equal(allInB.length, 2);
+  assert.ok(allInB.some((r) => r.memo === '端末Aからの記録'));
+  assert.ok(allInB.some((r) => r.memo === '端末Bからの記録'));
 });
 
 test('GAS 出納帳_HKD / 出納帳_THB の自動分割生成・旧出納帳削除・両替出入金', async () => {

@@ -169,4 +169,23 @@ export class SyncClient {
       this.isSyncing = false;
     }
   }
+
+  /**
+   * 2台間同期：未同期Push → 最新スプレッドシートPull の順に実行
+   */
+  async syncAll(overrideCreds = null) {
+    const creds = overrideCreds || (await this.getCredentials());
+    if (!creds.gasUrl || !creds.apiToken) {
+      return { ok: false, unconfigured: true, pushed: 0, pulled: 0 };
+    }
+    const pushRes = await this.pushPending(creds);
+    if (pushRes.busy) return pushRes;
+    const pullRes = await this.pullAll(creds);
+    return {
+      ok: true,
+      pushed: pushRes.pushed || 0,
+      pulled: pullRes.count || 0,
+      totalLocal: pullRes.totalLocal || 0,
+    };
+  }
 }
