@@ -13,20 +13,37 @@ export class SyncClient {
     return { gasUrl, apiToken };
   }
 
+  async requestJson_(url, options) {
+    let res;
+    try {
+      res = await this.fetchImpl(url, {
+        ...options,
+        redirect: 'follow',
+      });
+    } catch (err) {
+      const msg = String(err && err.message ? err.message : err);
+      if (msg.includes('Failed to fetch') || msg.includes('Load failed') || msg.includes('NetworkError')) {
+        throw new Error('通信エラー: GASの「アクセスできるユーザー」が「全員」になっていないか、オフラインです');
+      }
+      throw err;
+    }
+    if (!res.ok) {
+      throw new Error(`HTTPエラー (${res.status})`);
+    }
+    try {
+      return await res.json();
+    } catch {
+      throw new Error('GASからJSON以外の応答が返りました（デプロイ設定を確認してください）');
+    }
+  }
+
   async testConnection(gasUrl, apiToken) {
     if (!gasUrl) throw new Error('GAS WebアプリURLを入力してください。');
     const url = new URL(gasUrl);
     url.searchParams.set('action', 'ping');
     url.searchParams.set('token', apiToken || '');
 
-    const res = await this.fetchImpl(url.toString(), {
-      method: 'GET',
-      redirect: 'follow',
-    });
-    if (!res.ok) {
-      throw new Error(`HTTPエラー (${res.status})`);
-    }
-    const data = await res.json();
+    const data = await this.requestJson_(url.toString(), { method: 'GET' });
     if (!data.ok) {
       throw new Error(data.error || '接続または認証に失敗しました。');
     }
@@ -52,10 +69,9 @@ export class SyncClient {
 
     this.isSyncing = true;
     try {
-      // GAS CORS回避のため text/plain でJSON文字列をPOST
-      const res = await this.fetchImpl(creds.gasUrl, {
+      // GAS CORS回避のため text/plain でJSON文字列をPOST（Simple Request）
+      const data = await this.requestJson_(creds.gasUrl, {
         method: 'POST',
-        redirect: 'follow',
         headers: {
           'Content-Type': 'text/plain;charset=utf-8',
         },
@@ -65,11 +81,6 @@ export class SyncClient {
           records: pending.map(({ sync_status, ...sheetFields }) => sheetFields),
         }),
       });
-
-      if (!res.ok) {
-        throw new Error(`HTTPエラー (${res.status})`);
-      }
-      const data = await res.json();
       if (!data.ok) {
         throw new Error(data.error || '同期に失敗しました');
       }
@@ -117,14 +128,7 @@ export class SyncClient {
       url.searchParams.set('action', 'pull');
       url.searchParams.set('token', creds.apiToken);
 
-      const res = await this.fetchImpl(url.toString(), {
-        method: 'GET',
-        redirect: 'follow',
-      });
-      if (!res.ok) {
-        throw new Error(`HTTPエラー (${res.status})`);
-      }
-      const data = await res.json();
+      const data = await this.requestJson_(url.toString(), { method: 'GET' });
       if (!data.ok) {
         throw new Error(data.error || 'Pull同期に失敗しました');
       }
