@@ -330,3 +330,107 @@ test('オフライン入力→未同期件数→残高反映→オンライン�
   assert.equal(afterPullBal.HKD.自分.現金, 500);
   assert.equal(afterPullBal.THB.自分.現金, 0);
 });
+
+test('GAS 出納帳タブの自動生成・自分/共同集約・資金移動1行統合・クレカ引継ぎ', async () => {
+  const db = createInMemoryDB();
+  await db.setSetting('gasUrl', 'https://script.google.com/macros/s/mock/exec');
+  await db.setSetting('apiToken', 'TEST_TOKEN');
+  const gas = createGasRuntime('TEST_TOKEN');
+  const sync = new SyncClient({ db, fetchImpl: gas.fetchImpl });
+
+  const txs = [
+    ...buildTransactionRecords({
+      op_type: '初期残高',
+      currency: 'HKD',
+      fund_scope: '自分',
+      to_account: 'Octopus',
+      amount: 150,
+      memo: '購入済み',
+      tx_datetime: '2026-12-08T09:00:00+08:00',
+    }),
+    ...buildTransactionRecords({
+      op_type: 'ATM引き出し',
+      currency: 'HKD',
+      fund_scope: '自分',
+      amount: 500,
+      tx_datetime: '2026-12-08T10:00:00+08:00',
+    }),
+    ...buildTransactionRecords({
+      op_type: 'ATM引き出し',
+      currency: 'HKD',
+      fund_scope: '同行者',
+      amount: 999,
+      tx_datetime: '2026-12-08T10:30:00+08:00',
+    }),
+    ...buildTransactionRecords({
+      op_type: '資金移動',
+      currency: 'HKD',
+      fund_scope: '自分',
+      from_scope: '自分',
+      to_scope: '共同',
+      amount: 200,
+      tx_datetime: '2026-12-08T11:00:00+08:00',
+    }),
+    ...buildTransactionRecords({
+      op_type: '支払い',
+      currency: 'HKD',
+      fund_scope: '共同',
+      from_account: '現金',
+      amount: 80,
+      category: '食事',
+      memo: 'ワンタン麺',
+      tx_datetime: '2026-12-08T12:00:00+08:00',
+    }),
+    ...buildTransactionRecords({
+      op_type: '支払い',
+      currency: 'HKD',
+      fund_scope: '自分',
+      from_account: 'クレカ',
+      amount: 250,
+      category: '買い物',
+      memo: 'お土産',
+      tx_datetime: '2026-12-08T13:00:00+08:00',
+    }),
+    ...buildTransactionRecords({
+      op_type: 'ATM引き出し',
+      currency: 'THB',
+      fund_scope: '共同',
+      amount: 3000,
+      tx_datetime: '2026-12-14T15:00:00+07:00',
+    }),
+  ];
+
+  await db.upsertTransactions(txs);
+  const res = await sync.pushPending();
+  assert.equal(res.ok, true);
+
+  const ledger = gas.sheets.get('出納帳');
+  assert.ok(ledger, '出納帳タブが作成されていること');
+  const rows = ledger._data;
+
+  // HKDヘッダ確認
+  assert.deepEqual(rows[1], ['日時', '内容', '増減', '自分現金', '共同現金', '自分Octopus', '共同Octopus']);
+  // 1件目: 初期残高
+  assert.equal(rows[2][1], '初期残高（購入済み）');
+  assert.equal(rows[2][2], '自分Oct +150');
+  assert.deepEqual(rows[2].slice(3), [0, 0, 150, 0]);
+  // 2件目: ATM引出 (同行者999はスキップされている)
+  assert.equal(rows[3][2], '自分現金 +500');
+  assert.deepEqual(rows[3].slice(3), [500, 0, 150, 0]);
+  // 3件目: 資金移動（1行統合）
+  assert.equal(rows[4][1], '資金移動（自分現金より→共同現金へ）');
+  assert.equal(rows[4][2], '自分現金 -200 / 共同現金 +200');
+  assert.deepEqual(rows[4].slice(3), [300, 200, 150, 0]);
+  // 4件目: 共同現金支払い
+  assert.equal(rows[5][1], '支払い｜食事｜ワンタン麺（共同現金より）');
+  assert.equal(rows[5][2], '共同現金 -80');
+  assert.deepEqual(rows[5].slice(3), [300, 120, 150, 0]);
+  // 5件目: クレカ支払い（現金・Octopus残高引継ぎ）
+  assert.equal(rows[6][2], 'クレカ -250');
+  assert.deepEqual(rows[6].slice(3), [300, 120, 150, 0]);
+
+  // 余白2行の後にTHBブロック
+  assert.deepEqual(rows[10], ['日時', '内容', '増減', '自分現金', '共同現金']);
+  assert.equal(rows[11][2], '共同現金 +3000');
+  assert.deepEqual(rows[11].slice(3), [0, 3000]);
+});
