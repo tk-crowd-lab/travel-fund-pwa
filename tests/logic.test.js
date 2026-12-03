@@ -189,7 +189,7 @@ test('初期Octopus残高シードと重複登録防止', () => {
   assert.equal(first.length, 3);
   const balances = calculateAllBalances(first);
   assert.equal(balances.HKD.自分.Octopus, 150);
-  assert.equal(balances.HKD.アリス.Octopus, 100);
+  assert.equal(balances.HKD.同行者.Octopus, 100);
   assert.equal(balances.HKD.共同.Octopus, 100);
 
   // 2回目は0件
@@ -199,27 +199,27 @@ test('初期Octopus残高シードと重複登録防止', () => {
 
 test('HKD→THB 按分と端数処理ルール（共同>0 / 共同=0 / 同額時は自分）', () => {
   // Case A: 共同 > 0 の場合、端数は「共同」へ加算
-  const caseA = calculateExchangeAllocation({ 自分: 100, アリス: 100, 共同: 100 }, 1000);
+  const caseA = calculateExchangeAllocation({ 自分: 100, 同行者: 100, 共同: 100 }, 1000);
   assert.equal(caseA.floored.自分, 333);
-  assert.equal(caseA.floored.アリス, 333);
+  assert.equal(caseA.floored.同行者, 333);
   assert.equal(caseA.floored.共同, 333);
   assert.equal(caseA.remainder, 1);
   assert.equal(caseA.remainderTarget, '共同');
   assert.equal(caseA.allocated.共同, 334);
-  assert.equal(caseA.allocated.自分 + caseA.allocated.アリス + caseA.allocated.共同, 1000);
+  assert.equal(caseA.allocated.自分 + caseA.allocated.同行者 + caseA.allocated.共同, 1000);
 
-  // Case B: 共同 == 0 でアリスが多い場合、端数は「アリス」へ加算
-  const caseB = calculateExchangeAllocation({ 自分: 100, アリス: 200, 共同: 0 }, 1000);
-  assert.equal(caseB.remainderTarget, 'アリス');
-  assert.equal(caseB.allocated.自分 + caseB.allocated.アリス + caseB.allocated.共同, 1000);
+  // Case B: 共同 == 0 で同行者が多い場合、端数は「同行者」へ加算
+  const caseB = calculateExchangeAllocation({ 自分: 100, 同行者: 200, 共同: 0 }, 1000);
+  assert.equal(caseB.remainderTarget, '同行者');
+  assert.equal(caseB.allocated.自分 + caseB.allocated.同行者 + caseB.allocated.共同, 1000);
   assert.equal(caseB.allocated.自分, 333);
-  assert.equal(caseB.allocated.アリス, 667);
+  assert.equal(caseB.allocated.同行者, 667);
 
-  // Case C: 共同 == 0 で自分とアリスが同額の場合、端数は「自分」へ加算
-  const caseC = calculateExchangeAllocation({ 自分: 150, アリス: 150, 共同: 0 }, 1001);
+  // Case C: 共同 == 0 で自分と同行者が同額の場合、端数は「自分」へ加算
+  const caseC = calculateExchangeAllocation({ 自分: 150, 同行者: 150, 共同: 0 }, 1001);
   assert.equal(caseC.remainderTarget, '自分');
   assert.equal(caseC.allocated.自分, 501);
-  assert.equal(caseC.allocated.アリス, 500);
+  assert.equal(caseC.allocated.同行者, 500);
 });
 
 test('操作別マッピングと残高・カード利用集計（二重支出計上なし）', () => {
@@ -265,20 +265,20 @@ test('オフライン入力→未同期件数→残高反映→オンライン�
     to_account: '現金',
     amount: 500,
   });
-  const initAlice = buildTransactionRecords({
+  const initCompanion = buildTransactionRecords({
     op_type: '初期残高',
     currency: 'HKD',
-    fund_scope: 'アリス',
+    fund_scope: '同行者',
     to_account: '現金',
     amount: 500,
   });
   const { records: exRows, group_id: exGid } = buildExchangeRecords({
     fromCurrency: 'HKD',
     toCurrency: 'THB',
-    contributions: { 自分: 200, アリス: 200, 共同: 0 },
+    contributions: { 自分: 200, 同行者: 200, 共同: 0 },
     totalReceived: 1801,
   });
-  await db.upsertTransactions([...initCash, ...initAlice, ...exRows]);
+  await db.upsertTransactions([...initCash, ...initCompanion, ...exRows]);
 
   // 未同期件数確認（初期2 + 両替4 = 6件）
   const pendingBefore = await db.getPendingTransactions();
@@ -287,9 +287,9 @@ test('オフライン入力→未同期件数→残高反映→オンライン�
   // リアルタイム残高反映確認
   let bal = calculateAllBalances(await db.getAllTransactions());
   assert.equal(bal.HKD.自分.現金, 300);
-  assert.equal(bal.HKD.アリス.現金, 300);
+  assert.equal(bal.HKD.同行者.現金, 300);
   assert.equal(bal.THB.自分.現金, 901); // 同額時は自分へ端数+1
-  assert.equal(bal.THB.アリス.現金, 900);
+  assert.equal(bal.THB.同行者.現金, 900);
 
   // 2. オンライン復帰同期（Push）
   const push1 = await sync.pushPending();

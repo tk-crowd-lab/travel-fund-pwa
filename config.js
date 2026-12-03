@@ -44,11 +44,11 @@ export const APP_CONFIG = {
     },
   ],
 
-  fundScopes: ['自分', 'アリス', '共同'],
+  fundScopes: ['自分', '同行者', '共同'],
 
   // 端数加算の優先順位（共同 > 0 なら共同、共同 == 0 なら最大拠出額で同額時は配列先頭）
   exchangeRemainderDefaultScope: '共同',
-  exchangeTieBreakOrder: ['自分', 'アリス', '共同'],
+  exchangeTieBreakOrder: ['自分', '同行者', '共同'],
 
   opTypes: [
     '支払い',
@@ -75,7 +75,7 @@ export const APP_CONFIG = {
   // 初期Octopus利用可能残高シード（デポジットHK$50・購入費は含めない）
   initialOctopusSeeds: [
     { currency: 'HKD', fund_scope: '自分', account: 'Octopus', amount: 150, memo: '初期Octopus残高（自分）' },
-    { currency: 'HKD', fund_scope: 'アリス', account: 'Octopus', amount: 100, memo: '初期Octopus残高（アリス）' },
+    { currency: 'HKD', fund_scope: '同行者', account: 'Octopus', amount: 100, memo: '初期Octopus残高（同行者）' },
     { currency: 'HKD', fund_scope: '共同', account: 'Octopus', amount: 100, memo: '初期Octopus残高（共同）' },
   ],
 };

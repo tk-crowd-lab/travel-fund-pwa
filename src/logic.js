@@ -311,7 +311,7 @@ export function buildTransactionRecords(input) {
  * 3. 「共同」の両替額が 0 の場合は、両替額が一番多い区分へ加算（同額なら「自分」へ）
  */
 export function calculateExchangeAllocation(contributions, totalReceived) {
-  const scopes = APP_CONFIG.fundScopes; // ['自分', 'アリス', '共同']
+  const scopes = APP_CONFIG.fundScopes;
   const clean = {};
   let totalFrom = 0;
 
@@ -348,8 +348,9 @@ export function calculateExchangeAllocation(contributions, totalReceived) {
 
   // 端数の加算先を決定
   let remainderTarget = null;
-  if (clean['共同'] > 0) {
-    remainderTarget = '共同';
+  const defaultRemainderScope = APP_CONFIG.exchangeRemainderDefaultScope;
+  if (defaultRemainderScope && clean[defaultRemainderScope] > 0) {
+    remainderTarget = defaultRemainderScope;
   } else {
     let maxAmt = -1;
     for (const s of APP_CONFIG.exchangeTieBreakOrder) {

@@ -143,20 +143,7 @@
 
           <div class="form-group">
             <label>各区分の両替元金額（<span id="ex-from-label">HKD</span>）</label>
-            <div class="three-col">
-              <div>
-                <span class="mini-label">自分</span>
-                <input id="ex-amt-self" type="number" inputmode="decimal" step="any" min="0" value="0" class="input-control" />
-              </div>
-              <div>
-                <span class="mini-label">アリス</span>
-                <input id="ex-amt-alice" type="number" inputmode="decimal" step="any" min="0" value="0" class="input-control" />
-              </div>
-              <div>
-                <span class="mini-label">共同</span>
-                <input id="ex-amt-shared" type="number" inputmode="decimal" step="any" min="0" value="0" class="input-control" />
-              </div>
-            </div>
+            <div id="ex-scope-inputs" class="three-col"></div>
           </div>
 
           <div class="form-group">
@@ -202,7 +189,7 @@
       <section id="tab-settings" class="tab-panel">
         <div class="card form-card">
           <h2 class="section-title">初期データ・シード</h2>
-          <p class="help-text">利用可能な初期Octopus残高（自分150 / アリス100 / 共同100 HKD）を重複チェック付きで登録します。</p>
+          <p id="seed-octopus-help" class="help-text">利用可能な初期Octopus残高を重複チェック付きで登録します。</p>
           <button id="btn-seed-octopus" type="button" class="btn-secondary btn-block">初期Octopus残高を登録</button>
         </div>
 

@@ -20,8 +20,8 @@ import { SyncClient } from './sync.js';
 const syncClient = new SyncClient({ db });
 
 const state = {
-  currency: 'HKD',
-  fundScope: '自分',
+  currency: APP_CONFIG.currencies[0].code,
+  fundScope: APP_CONFIG.fundScopes[0],
   opType: '支払い',
   fromAccount: '現金',
   category: '',
@@ -259,10 +259,25 @@ function initExchangeTab() {
   const onInputChange = () => updateExchangePreview();
   fromSel.addEventListener('change', onInputChange);
   toSel.addEventListener('change', onInputChange);
-  $('ex-amt-self').addEventListener('input', onInputChange);
-  $('ex-amt-alice').addEventListener('input', onInputChange);
-  $('ex-amt-shared').addEventListener('input', onInputChange);
   $('ex-total-received').addEventListener('input', onInputChange);
+
+  const scopeWrap = $('ex-scope-inputs');
+  scopeWrap.innerHTML = '';
+  for (const scope of APP_CONFIG.fundScopes) {
+    const div = document.createElement('div');
+    div.innerHTML = `<span class="mini-label">${escapeHtml(scope)}</span><input type="number" data-ex-scope="${escapeHtml(scope)}" inputmode="decimal" step="any" min="0" value="0" class="input-control" />`;
+    div.querySelector('input').addEventListener('input', onInputChange);
+    scopeWrap.appendChild(div);
+  }
+}
+
+function getExchangeContributions(container = document) {
+  const contributions = {};
+  for (const scope of APP_CONFIG.fundScopes) {
+    const el = container.querySelector(`[data-ex-scope="${scope}"]`);
+    contributions[scope] = el ? Number(el.value) || 0 : 0;
+  }
+  return contributions;
 }
 
 function updateExchangePreview() {
@@ -271,11 +286,7 @@ function updateExchangePreview() {
   $('ex-from-label').textContent = fromCur;
   $('ex-to-label').textContent = toCur;
 
-  const contributions = {
-    自分: Number($('ex-amt-self').value) || 0,
-    アリス: Number($('ex-amt-alice').value) || 0,
-    共同: Number($('ex-amt-shared').value) || 0,
-  };
+  const contributions = getExchangeContributions($('ex-scope-inputs'));
   const totalReceived = Number($('ex-total-received').value) || 0;
 
   // 残高超過チェック
@@ -296,7 +307,7 @@ function updateExchangePreview() {
   }
 
   const previewBox = $('ex-preview-box');
-  const totalFrom = contributions.自分 + contributions.アリス + contributions.共同;
+  const totalFrom = Object.values(contributions).reduce((sum, v) => sum + v, 0);
   if (totalFrom <= 0 || totalReceived <= 0) {
     previewBox.classList.add('hidden');
     return;
@@ -437,18 +448,22 @@ function openEditModal(gid, rows) {
     const inRows = rows.filter((r) => r.from_account === '外部');
     const fromCur = outRows[0]?.currency || 'HKD';
     const toCur = inRows[0]?.currency || 'THB';
-    const byScope = { 自分: 0, アリス: 0, 共同: 0 };
+    const byScope = Object.fromEntries(APP_CONFIG.fundScopes.map((s) => [s, 0]));
     for (const r of outRows) byScope[r.fund_scope] = Number(r.amount || 0);
     const totalIn = inRows.reduce((s, r) => s + Number(r.amount || 0), 0);
+    const scopeInputsHtml = APP_CONFIG.fundScopes
+      .map(
+        (s) =>
+          `<div><span class="mini-label">${escapeHtml(s)}</span><input type="number" data-ex-scope="${escapeHtml(s)}" inputmode="decimal" step="any" min="0" value="${byScope[s] ?? 0}" class="input-control" /></div>`
+      )
+      .join('');
 
     $('edit-modal-title').textContent = `一括両替の編集 (${fromCur}→${toCur})`;
     body.innerHTML = `
       <div class="form-group">
         <label>各区分の両替元金額 (${fromCur})</label>
-        <div class="three-col">
-          <div><span class="mini-label">自分</span><input id="ed-ex-self" type="number" inputmode="decimal" step="any" min="0" value="${byScope.自分}" class="input-control" /></div>
-          <div><span class="mini-label">アリス</span><input id="ed-ex-alice" type="number" inputmode="decimal" step="any" min="0" value="${byScope.アリス}" class="input-control" /></div>
-          <div><span class="mini-label">共同</span><input id="ed-ex-shared" type="number" inputmode="decimal" step="any" min="0" value="${byScope.共同}" class="input-control" /></div>
+        <div id="ed-ex-scope-inputs" class="three-col">
+          ${scopeInputsHtml}
         </div>
       </div>
       <div class="form-group">
@@ -475,11 +490,7 @@ function openEditModal(gid, rows) {
         const { records: newRows } = buildExchangeRecords({
           fromCurrency: fromCur,
           toCurrency: toCur,
-          contributions: {
-            自分: Number($('ed-ex-self').value) || 0,
-            アリス: Number($('ed-ex-alice').value) || 0,
-            共同: Number($('ed-ex-shared').value) || 0,
-          },
+          contributions: getExchangeContributions($('ed-ex-scope-inputs')),
           totalReceived: Number($('ed-ex-total').value) || 0,
           tx_datetime: fromDatetimeLocalValue($('ed-datetime').value),
           memo: $('ed-memo').value,
@@ -565,6 +576,11 @@ function closeEditModal() {
 }
 
 async function initSettingsTab() {
+  const seedSummary = APP_CONFIG.initialOctopusSeeds
+    .map((s) => `${s.fund_scope}${s.amount}`)
+    .join(' / ');
+  $('seed-octopus-help').textContent = `利用可能な初期Octopus残高（${seedSummary} HKD）を重複チェック付きで登録します。`;
+
   $('setting-gas-url').value = await db.getSetting('gasUrl', '');
   $('setting-api-token').value = await db.getSetting('apiToken', '');
   const lastSync = await db.getSetting('lastSyncAt', '');
@@ -722,20 +738,16 @@ function initForms() {
       const { records } = buildExchangeRecords({
         fromCurrency: $('ex-from-currency').value,
         toCurrency: $('ex-to-currency').value,
-        contributions: {
-          自分: Number($('ex-amt-self').value) || 0,
-          アリス: Number($('ex-amt-alice').value) || 0,
-          共同: Number($('ex-amt-shared').value) || 0,
-        },
+        contributions: getExchangeContributions($('ex-scope-inputs')),
         totalReceived: Number($('ex-total-received').value) || 0,
         tx_datetime: fromDatetimeLocalValue($('ex-datetime').value),
         memo: $('ex-memo').value,
       });
 
       await db.upsertTransactions(records);
-      $('ex-amt-self').value = '0';
-      $('ex-amt-alice').value = '0';
-      $('ex-amt-shared').value = '0';
+      $('ex-scope-inputs').querySelectorAll('input').forEach((el) => {
+        el.value = '0';
+      });
       $('ex-total-received').value = '';
       $('ex-memo').value = '';
       resetFormDatetime();
