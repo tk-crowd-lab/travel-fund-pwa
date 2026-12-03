@@ -12,7 +12,9 @@ import {
   calculateAllBalances,
   calculateCardSummary,
   calculateExchangeAllocation,
+  getPhaseTabConfig,
   markGroupDeleted,
+  sortTransactionsDesc,
 } from '../src/logic.js';
 import { SyncClient } from '../src/sync.js';
 
@@ -126,7 +128,12 @@ function createGasRuntime(token = 'TEST_TOKEN') {
       sheets.set(name, s);
       return s;
     },
+    deleteSheet: (sheetObj) => {
+      sheets.delete(sheetObj.name);
+    },
   };
+  // 旧「出納帳」タブが存在した場合の自動削除も検証するため事前に追加
+  ss.insertSheet('出納帳');
 
   let locked = false;
   const context = {
@@ -331,12 +338,50 @@ test('オフライン入力→未同期件数→残高反映→オンライン�
   assert.equal(afterPullBal.THB.自分.現金, 0);
 });
 
-test('GAS 出納帳タブの自動生成・自分/共同集約・資金移動1行統合・クレカ引継ぎ', async () => {
+test('履歴の新しい順（降順）ソートとフェーズ別タブマッピング', () => {
+  const sorted = sortTransactionsDesc([
+    { id: '1', tx_datetime: '2026-12-08T10:00:00+08:00', created_at: '2026-12-08T10:00:00+08:00' },
+    { id: '2', tx_datetime: '2026-12-08T12:00:00+08:00', created_at: '2026-12-08T12:00:00+08:00' },
+    { id: '3', tx_datetime: '2026-12-08T12:00:00+08:00', created_at: '2026-12-08T12:05:00+08:00' },
+  ]);
+  assert.deepEqual(sorted.map((r) => r.id), ['3', '2', '1']);
+
+  const hk = getPhaseTabConfig('香港');
+  assert.equal(hk.fixedCurrency, 'HKD');
+  assert.deepEqual(hk.allowedOps, ['支払い', 'チャージ']);
+  assert.equal(hk.hideOctopus, false);
+
+  const th = getPhaseTabConfig('タイ');
+  assert.equal(th.fixedCurrency, 'THB');
+  assert.deepEqual(th.allowedOps, ['支払い']);
+  assert.equal(th.hideOctopus, true);
+
+  const ex = getPhaseTabConfig('両替');
+  assert.equal(ex.isExchange, true);
+
+  const other = getPhaseTabConfig('その他');
+  assert.equal(other.defaultCurrency, 'JPY');
+  assert.equal(other.hideCurrencySelector, false);
+});
+
+test('GAS 出納帳_HKD / 出納帳_THB の自動分割生成・旧出納帳削除・両替出入金', async () => {
   const db = createInMemoryDB();
   await db.setSetting('gasUrl', 'https://script.google.com/macros/s/mock/exec');
   await db.setSetting('apiToken', 'TEST_TOKEN');
   const gas = createGasRuntime('TEST_TOKEN');
   const sync = new SyncClient({ db, fetchImpl: gas.fetchImpl });
+
+  // 旧「出納帳」シートが setupSheets() で削除されていること
+  assert.equal(gas.sheets.get('出納帳'), undefined);
+
+  const { records: exchangeRows } = buildExchangeRecords({
+    fromCurrency: 'HKD',
+    toCurrency: 'THB',
+    contributions: { 自分: 100, 同行者: 0, 共同: 100 },
+    totalReceived: 900,
+    tx_datetime: '2026-12-14T14:00:00+08:00',
+    memo: '重慶大厦',
+  });
 
   const txs = [
     ...buildTransactionRecords({
@@ -359,7 +404,7 @@ test('GAS 出納帳タブの自動生成・自分/共同集約・資金移動1�
       op_type: 'ATM引き出し',
       currency: 'HKD',
       fund_scope: '同行者',
-      amount: 999,
+      amount: 300,
       tx_datetime: '2026-12-08T10:30:00+08:00',
     }),
     ...buildTransactionRecords({
@@ -391,46 +436,44 @@ test('GAS 出納帳タブの自動生成・自分/共同集約・資金移動1�
       memo: 'お土産',
       tx_datetime: '2026-12-08T13:00:00+08:00',
     }),
-    ...buildTransactionRecords({
-      op_type: 'ATM引き出し',
-      currency: 'THB',
-      fund_scope: '共同',
-      amount: 3000,
-      tx_datetime: '2026-12-14T15:00:00+07:00',
-    }),
+    ...exchangeRows,
   ];
 
   await db.upsertTransactions(txs);
   const res = await sync.pushPending();
   assert.equal(res.ok, true);
 
-  const ledger = gas.sheets.get('出納帳');
-  assert.ok(ledger, '出納帳タブが作成されていること');
-  const rows = ledger._data;
+  const hkdSheet = gas.sheets.get('出納帳_HKD');
+  const thbSheet = gas.sheets.get('出納帳_THB');
+  assert.ok(hkdSheet, '出納帳_HKD が作成されていること');
+  assert.ok(thbSheet, '出納帳_THB が作成されていること');
 
-  // HKDヘッダ確認
-  assert.deepEqual(rows[1], ['日時', '内容', '増減', '自分現金', '共同現金', '自分Octopus', '共同Octopus']);
-  // 1件目: 初期残高
-  assert.equal(rows[2][1], '初期残高（購入済み）');
-  assert.equal(rows[2][2], '自分Oct +150');
-  assert.deepEqual(rows[2].slice(3), [0, 0, 150, 0]);
-  // 2件目: ATM引出 (同行者999はスキップされている)
-  assert.equal(rows[3][2], '自分現金 +500');
-  assert.deepEqual(rows[3].slice(3), [500, 0, 150, 0]);
-  // 3件目: 資金移動（1行統合）
-  assert.equal(rows[4][1], '資金移動（自分現金より→共同現金へ）');
-  assert.equal(rows[4][2], '自分現金 -200 / 共同現金 +200');
-  assert.deepEqual(rows[4].slice(3), [300, 200, 150, 0]);
-  // 4件目: 共同現金支払い
-  assert.equal(rows[5][1], '支払い｜食事｜ワンタン麺（共同現金より）');
-  assert.equal(rows[5][2], '共同現金 -80');
-  assert.deepEqual(rows[5].slice(3), [300, 120, 150, 0]);
-  // 5件目: クレカ支払い（現金・Octopus残高引継ぎ）
-  assert.equal(rows[6][2], 'クレカ -250');
-  assert.deepEqual(rows[6].slice(3), [300, 120, 150, 0]);
+  const hkdRows = hkdSheet._data;
+  assert.deepEqual(hkdRows[0], ['日時', '内容', '増減', '自分現金', '共同現金', '同行者現金', '自分Octopus', '共同Octopus', '同行者Octopus']);
+  // 昇順: 1行目=初期残高
+  assert.equal(hkdRows[1][1], '初期残高（購入済み）');
+  assert.deepEqual(hkdRows[1].slice(3), [0, 0, 0, 150, 0, 0]);
+  // 2行目=自分ATM +500
+  assert.deepEqual(hkdRows[2].slice(3), [500, 0, 0, 150, 0, 0]);
+  // 3行目=同行者ATM +300
+  assert.deepEqual(hkdRows[3].slice(3), [500, 0, 300, 150, 0, 0]);
+  // 4行目=資金移動（1行統合）
+  assert.equal(hkdRows[4][1], '資金移動（自分現金より→共同現金へ）');
+  assert.deepEqual(hkdRows[4].slice(3), [300, 200, 300, 150, 0, 0]);
+  // 5行目=共同現金支払い -80
+  assert.deepEqual(hkdRows[5].slice(3), [300, 120, 300, 150, 0, 0]);
+  // 6行目=クレカ支払い（残高引継ぎ）
+  assert.equal(hkdRows[6][2], 'クレカ -250');
+  assert.deepEqual(hkdRows[6].slice(3), [300, 120, 300, 150, 0, 0]);
+  // 7-8行目=HKD→THB両替出金（自分 -100, 共同 -100）
+  assert.equal(hkdRows[7][2], '自分現金 -100');
+  assert.equal(hkdRows[8][2], '共同現金 -100');
+  assert.deepEqual(hkdRows[8].slice(3), [200, 20, 300, 150, 0, 0]);
 
-  // 余白2行の後にTHBブロック
-  assert.deepEqual(rows[10], ['日時', '内容', '増減', '自分現金', '共同現金']);
-  assert.equal(rows[11][2], '共同現金 +3000');
-  assert.deepEqual(rows[11].slice(3), [0, 3000]);
+  const thbRows = thbSheet._data;
+  assert.deepEqual(thbRows[0], ['日時', '内容', '増減', '共同現金', '自分現金', '同行者現金']);
+  // HKD→THB両替入金（自分 +450, 共同 +450）
+  assert.equal(thbRows[1][2], '自分現金 +450');
+  assert.equal(thbRows[2][2], '共同現金 +450');
+  assert.deepEqual(thbRows[2].slice(3), [450, 450, 0]);
 });

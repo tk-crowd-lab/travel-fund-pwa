@@ -8,7 +8,9 @@ const SPREADSHEET_ID = '1mYeFb9WFI_MlKkW_JN2d-y7LB5DjtrbioLp8_y3dpb8';
 const SHEET_TX = '取引履歴';
 const SHEET_BALANCES = '残高管理';
 const SHEET_PREPAID = '事前経費・精算';
-const SHEET_LEDGER = '出納帳';
+const SHEET_LEDGER_LEGACY = '出納帳';
+const SHEET_LEDGER_HKD = '出納帳_HKD';
+const SHEET_LEDGER_THB = '出納帳_THB';
 
 // 初回設定用デフォルトトークン（スクリプトプロパティ API_TOKEN が未設定の場合に使用。必ず変更してください）
 const DEFAULT_API_TOKEN = 'CHANGE_ME_2026_HK_TH_TOKEN';
@@ -390,20 +392,49 @@ function formatLedgerDatetime_(val) {
   return String(val || '').slice(0, 16).replace('T', ' ');
 }
 
-function buildCurrencyLedgerRows_(records, currency, includeOctopus) {
-  const scopes = ['自分', '共同'];
+function buildCurrencyLedgerRows_(records, currency) {
+  const scopes = ['自分', '同行者', '共同'];
   const bal = {
     自分: { 現金: 0, Octopus: 0 },
+    同行者: { 現金: 0, Octopus: 0 },
     共同: { 現金: 0, Octopus: 0 },
   };
 
-  const filtered = records
-    .filter((r) => !r.is_deleted && r.currency === currency && scopes.indexOf(r.fund_scope) !== -1)
-    .sort((a, b) => {
-      const cmp = toSortKey_(a.tx_datetime).localeCompare(toSortKey_(b.tx_datetime));
-      if (cmp !== 0) return cmp;
-      return toSortKey_(a.created_at).localeCompare(toSortKey_(b.created_at));
-    });
+  // 既に targetCurrency 側の入金行が存在する両替グループを把握（二重出力防止）
+  const existingExchangeInflows = {};
+  for (let i = 0; i < records.length; i++) {
+    const r = records[i];
+    if (!r.is_deleted && r.op_type === '両替' && r.currency === currency && r.from_account === '外部' && r.group_id) {
+      existingExchangeInflows[r.group_id + '::' + r.fund_scope] = true;
+    }
+  }
+
+  const normalized = [];
+  for (let i = 0; i < records.length; i++) {
+    const r = records[i];
+    if (r.is_deleted || scopes.indexOf(r.fund_scope) === -1) continue;
+    if (r.currency === currency) {
+      normalized.push(r);
+    } else if (
+      r.op_type === '両替' &&
+      r.to_currency === currency &&
+      !existingExchangeInflows[r.group_id + '::' + r.fund_scope]
+    ) {
+      normalized.push({
+        ...r,
+        currency: currency,
+        from_account: '外部',
+        to_account: '現金',
+        amount: Number(r.to_amount) || Number(r.amount) || 0,
+      });
+    }
+  }
+
+  const filtered = normalized.sort((a, b) => {
+    const cmp = toSortKey_(a.tx_datetime).localeCompare(toSortKey_(b.tx_datetime));
+    if (cmp !== 0) return cmp;
+    return toSortKey_(a.created_at).localeCompare(toSortKey_(b.created_at));
+  });
 
   // 同一通貨・同一group_idの資金移動・精算をまとめるためのインデックス
   const transferGroups = {};
@@ -417,6 +448,7 @@ function buildCurrencyLedgerRows_(records, currency, includeOctopus) {
 
   const consumedGroups = {};
   const outRows = [];
+  const includeOctopus = currency === 'HKD';
 
   for (let i = 0; i < filtered.length; i++) {
     const r = filtered[i];
@@ -425,7 +457,7 @@ function buildCurrencyLedgerRows_(records, currency, includeOctopus) {
     let content = '';
     let delta = '';
 
-    // 資金移動・精算（自分⇔共同が同一グループにある場合は1行に統合）
+    // 資金移動・精算（同一グループ2行を1行に統合）
     if ((r.op_type === '資金移動' || r.op_type === '精算') && r.group_id && transferGroups[r.group_id].length === 2) {
       if (consumedGroups[r.group_id]) continue;
       consumedGroups[r.group_id] = true;
@@ -446,7 +478,6 @@ function buildCurrencyLedgerRows_(records, currency, includeOctopus) {
       delta = `${outRow.fund_scope}${shortAccountLabel_(outRow.from_account)} -${formatLedgerNum_(moveAmt)} / ${inRow.fund_scope}${shortAccountLabel_(inRow.to_account)} +${formatLedgerNum_(moveAmt)}`;
     } else {
       const sc = r.fund_scope;
-      // 残高更新（現金 / Octopus のみ）
       if (r.to_account === '現金' || r.to_account === 'Octopus') {
         bal[sc][r.to_account] += amt;
       }
@@ -487,7 +518,6 @@ function buildCurrencyLedgerRows_(records, currency, includeOctopus) {
           delta = `${sc}${shortAccountLabel_(r.from_account)} -${formatLedgerNum_(amt)}`;
         }
       } else {
-        // 相手が「同行者」等で片側だけ表示される資金移動・精算など
         if (r.from_account === '外部') {
           content = `${r.op_type}${r.memo ? '｜' + r.memo : ''}（外部より）`;
           delta = `${sc}${shortAccountLabel_(r.to_account)} +${formatLedgerNum_(amt)}`;
@@ -500,28 +530,60 @@ function buildCurrencyLedgerRows_(records, currency, includeOctopus) {
 
     const sCash = Math.round(bal.自分.現金 * 100) / 100;
     const gCash = Math.round(bal.共同.現金 * 100) / 100;
+    const cCash = Math.round(bal.同行者.現金 * 100) / 100;
     if (includeOctopus) {
       const sOct = Math.round(bal.自分.Octopus * 100) / 100;
       const gOct = Math.round(bal.共同.Octopus * 100) / 100;
-      outRows.push([dtStr, content, delta, sCash, gCash, sOct, gOct]);
+      const cOct = Math.round(bal.同行者.Octopus * 100) / 100;
+      outRows.push([dtStr, content, delta, sCash, gCash, cCash, sOct, gOct, cOct]);
     } else {
-      outRows.push([dtStr, content, delta, sCash, gCash]);
+      outRows.push([dtStr, content, delta, gCash, sCash, cCash]);
     }
   }
 
   return outRows;
 }
 
+function writeCurrencyLedgerSheet_(spreadsheet, records, currency, sheetName) {
+  let sheet = spreadsheet.getSheetByName(sheetName);
+  if (!sheet) {
+    sheet = spreadsheet.insertSheet(sheetName);
+  }
+  sheet.clear();
+
+  const headers = currency === 'HKD'
+    ? ['日時', '内容', '増減', '自分現金', '共同現金', '同行者現金', '自分Octopus', '共同Octopus', '同行者Octopus']
+    : ['日時', '内容', '増減', '共同現金', '自分現金', '同行者現金'];
+
+  sheet.getRange(1, 1, 1, headers.length)
+    .setValues([headers])
+    .setFontWeight('bold')
+    .setBackground('#0f4c81')
+    .setFontColor('#ffffff');
+
+  if (typeof sheet.setFrozenRows === 'function') {
+    sheet.setFrozenRows(1);
+  }
+
+  const rows = buildCurrencyLedgerRows_(records, currency);
+  if (rows.length > 0) {
+    sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+  } else {
+    const emptyRow = ['-', '（取引なし）', '-'].concat(new Array(headers.length - 3).fill(0));
+    sheet.getRange(2, 1, 1, headers.length).setValues([emptyRow]);
+  }
+}
+
 /**
- * 通帳型「出納帳」タブを再生成する（setupSheets / doPost から自動呼び出し）
+ * 通貨別「出納帳_HKD」「出納帳_THB」タブを再生成する（旧「出納帳」タブは自動削除）
  */
 function refreshLedgerSheet(ss) {
   const spreadsheet = ss || getSpreadsheet_();
-  let ledgerSheet = spreadsheet.getSheetByName(SHEET_LEDGER);
-  if (!ledgerSheet) {
-    ledgerSheet = spreadsheet.insertSheet(SHEET_LEDGER);
+
+  const legacySheet = spreadsheet.getSheetByName(SHEET_LEDGER_LEGACY);
+  if (legacySheet && typeof spreadsheet.deleteSheet === 'function') {
+    spreadsheet.deleteSheet(legacySheet);
   }
-  ledgerSheet.clear();
 
   const txSheet = spreadsheet.getSheetByName(SHEET_TX);
   const records = [];
@@ -539,47 +601,6 @@ function refreshLedgerSheet(ss) {
     }
   }
 
-  // ブロック①: HKD 出納帳（7列）
-  let cursorRow = 1;
-  ledgerSheet.getRange(cursorRow, 1).setValue('🇭🇰 HKD 出納帳（自分・共同）').setFontWeight('bold');
-  cursorRow++;
-
-  const hkdHeaders = ['日時', '内容', '増減', '自分現金', '共同現金', '自分Octopus', '共同Octopus'];
-  ledgerSheet.getRange(cursorRow, 1, 1, hkdHeaders.length)
-    .setValues([hkdHeaders])
-    .setFontWeight('bold')
-    .setBackground('#0f4c81')
-    .setFontColor('#ffffff');
-  cursorRow++;
-
-  const hkdRows = buildCurrencyLedgerRows_(records, 'HKD', true);
-  if (hkdRows.length > 0) {
-    ledgerSheet.getRange(cursorRow, 1, hkdRows.length, hkdHeaders.length).setValues(hkdRows);
-    cursorRow += hkdRows.length;
-  } else {
-    ledgerSheet.getRange(cursorRow, 1, 1, hkdHeaders.length).setValues([['-', '（取引なし）', '-', 0, 0, 0, 0]]);
-    cursorRow += 1;
-  }
-
-  // 余白（2行）
-  cursorRow += 2;
-
-  // ブロック②: THB 出納帳（5列）
-  ledgerSheet.getRange(cursorRow, 1).setValue('🇹🇭 THB 出納帳（自分・共同）').setFontWeight('bold');
-  cursorRow++;
-
-  const thbHeaders = ['日時', '内容', '増減', '自分現金', '共同現金'];
-  ledgerSheet.getRange(cursorRow, 1, 1, thbHeaders.length)
-    .setValues([thbHeaders])
-    .setFontWeight('bold')
-    .setBackground('#0f4c81')
-    .setFontColor('#ffffff');
-  cursorRow++;
-
-  const thbRows = buildCurrencyLedgerRows_(records, 'THB', false);
-  if (thbRows.length > 0) {
-    ledgerSheet.getRange(cursorRow, 1, thbRows.length, thbHeaders.length).setValues(thbRows);
-  } else {
-    ledgerSheet.getRange(cursorRow, 1, 1, thbHeaders.length).setValues([['-', '（取引なし）', '-', 0, 0]]);
-  }
+  writeCurrencyLedgerSheet_(spreadsheet, records, 'HKD', SHEET_LEDGER_HKD);
+  writeCurrencyLedgerSheet_(spreadsheet, records, 'THB', SHEET_LEDGER_THB);
 }

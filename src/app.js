@@ -3,6 +3,7 @@
 import { APP_CONFIG } from '../config.js';
 import * as db from './db.js';
 import {
+  PHASE_TABS,
   buildExchangeRecords,
   buildInitialOctopusSeedRecords,
   buildTransactionRecords,
@@ -11,15 +12,28 @@ import {
   formatAmount,
   fromDatetimeLocalValue,
   getCurrencyConfig,
+  getPhaseTabConfig,
   markGroupDeleted,
+  sortTransactionsDesc,
   toDatetimeLocalValue,
   toLocalISOString,
 } from './logic.js';
 import { SyncClient } from './sync.js';
 
 const syncClient = new SyncClient({ db });
+const PHASE_STORAGE_KEY = 'travel_fund_phase_tab';
+
+function getSavedPhaseTab() {
+  try {
+    const saved = localStorage.getItem(PHASE_STORAGE_KEY);
+    return PHASE_TABS.includes(saved) ? saved : '香港';
+  } catch {
+    return '香港';
+  }
+}
 
 const state = {
+  phaseTab: getSavedPhaseTab(),
   currency: APP_CONFIG.currencies[0].code,
   fundScope: APP_CONFIG.fundScopes[0],
   opType: '支払い',
@@ -28,8 +42,6 @@ const state = {
   transactions: [],
   activeTab: 'tab-record',
 };
-
-const FORM_OP_TYPES = ['支払い', 'チャージ', 'ATM引き出し', '資金移動', '残高調整', '初期残高', '精算'];
 
 const $ = (id) => document.getElementById(id);
 
@@ -164,37 +176,106 @@ function createBalanceItem(label, valueText, isActiveScope = false) {
   return div;
 }
 
+function renderPhaseTabs() {
+  const container = $('phase-tabs');
+  container.innerHTML = '';
+  for (const phase of PHASE_TABS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `phase-btn ${state.phaseTab === phase ? 'active' : ''}`;
+    btn.textContent = phase;
+    btn.onclick = () => selectPhaseTab(phase, true);
+    container.appendChild(btn);
+  }
+}
+
+function selectPhaseTab(phase, persist = true) {
+  state.phaseTab = PHASE_TABS.includes(phase) ? phase : '香港';
+  if (persist) {
+    try {
+      localStorage.setItem(PHASE_STORAGE_KEY, state.phaseTab);
+    } catch {}
+  }
+
+  const phaseCfg = getPhaseTabConfig(state.phaseTab);
+  if (phaseCfg.fixedCurrency) {
+    state.currency = phaseCfg.fixedCurrency;
+  } else if (state.phaseTab === 'その他') {
+    state.currency = phaseCfg.defaultCurrency;
+  }
+  state.opType = phaseCfg.defaultOp;
+
+  $('tx-form').classList.toggle('hidden', phaseCfg.isExchange);
+  $('exchange-form').classList.toggle('hidden', !phaseCfg.isExchange);
+
+  renderPhaseTabs();
+  renderHeaderTabs();
+  renderBalanceCard();
+  renderFormControls();
+}
+
 function renderFormControls() {
+  const phaseCfg = getPhaseTabConfig(state.phaseTab);
   const cfg = getCurrencyConfig(state.currency);
   $('amount-currency-label').textContent = state.currency;
 
-  // 操作種別チップ
-  const opContainer = $('op-type-chips');
-  opContainer.innerHTML = '';
-  for (const op of FORM_OP_TYPES) {
-    if (op === 'チャージ' && !cfg.accounts.includes('Octopus')) continue;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `chip ${state.opType === op ? 'active' : ''}`;
-    btn.textContent = op;
-    btn.onclick = () => {
-      state.opType = op;
-      if (op === 'チャージ' && !['現金', 'クレカ'].includes(state.fromAccount)) {
-        state.fromAccount = '現金';
-      }
-      if (op === '支払い' && !cfg.paymentMethods.includes(state.fromAccount)) {
-        state.fromAccount = '現金';
-      }
-      renderFormControls();
-    };
-    opContainer.appendChild(btn);
+  // 「その他」タブ時の通貨選択チップ
+  $('group-other-currency').classList.toggle('hidden', phaseCfg.hideCurrencySelector);
+  if (!phaseCfg.hideCurrencySelector) {
+    const curContainer = $('other-currency-chips');
+    curContainer.innerHTML = '';
+    for (const c of APP_CONFIG.currencies) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `chip ${state.currency === c.code ? 'active' : ''}`;
+      btn.textContent = c.label;
+      btn.onclick = () => {
+        state.currency = c.code;
+        renderHeaderTabs();
+        renderBalanceCard();
+        renderFormControls();
+      };
+      curContainer.appendChild(btn);
+    }
   }
 
-  // 支払元 / チャージ元チップ
+  // 操作種別チップ（タイ・両替は固定のため非表示、香港は支払い/チャージ）
+  const showOpGroup = phaseCfg.allowedOps.length > 1;
+  $('group-op-type').classList.toggle('hidden', !showOpGroup);
+  if (!phaseCfg.allowedOps.includes(state.opType)) {
+    state.opType = phaseCfg.defaultOp;
+  }
+  if (showOpGroup) {
+    const opContainer = $('op-type-chips');
+    opContainer.innerHTML = '';
+    for (const op of phaseCfg.allowedOps) {
+      if (op === 'チャージ' && !cfg.accounts.includes('Octopus')) continue;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `chip ${state.opType === op ? 'active' : ''}`;
+      btn.textContent = op;
+      btn.onclick = () => {
+        state.opType = op;
+        if (op === 'チャージ' && !['現金', 'クレカ'].includes(state.fromAccount)) {
+          state.fromAccount = '現金';
+        }
+        if (op === '支払い' && !cfg.paymentMethods.includes(state.fromAccount)) {
+          state.fromAccount = '現金';
+        }
+        renderFormControls();
+      };
+      opContainer.appendChild(btn);
+    }
+  }
+
+  // 支払元 / チャージ元チップ（タイはOctopus非表示）
   const showFromAccount = state.opType === '支払い' || state.opType === 'チャージ';
   $('group-from-account').classList.toggle('hidden', !showFromAccount);
   if (showFromAccount) {
-    const methods = state.opType === 'チャージ' ? ['現金', 'クレカ'] : cfg.paymentMethods;
+    let methods = state.opType === 'チャージ' ? ['現金', 'クレカ'] : cfg.paymentMethods;
+    if (phaseCfg.hideOctopus) {
+      methods = methods.filter((m) => m !== 'Octopus');
+    }
     if (!methods.includes(state.fromAccount)) state.fromAccount = methods[0];
     const fromContainer = $('from-account-chips');
     fromContainer.innerHTML = '';
@@ -381,9 +462,9 @@ function renderHistory() {
   const fCur = $('history-filter-currency').value;
   const fScope = $('history-filter-scope').value;
 
-  const active = state.transactions
-    .filter((tx) => tx && tx.is_deleted !== true && tx.is_deleted !== 'TRUE')
-    .sort((a, b) => (b.tx_datetime || '').localeCompare(a.tx_datetime || ''));
+  const active = sortTransactionsDesc(
+    state.transactions.filter((tx) => tx && tx.is_deleted !== true && tx.is_deleted !== 'TRUE')
+  );
 
   // group_id 単位でまとめる
   const groups = new Map();
@@ -812,8 +893,7 @@ async function bootstrap() {
   $('edit-modal-close').onclick = closeEditModal;
 
   initNavigation();
-  renderHeaderTabs();
-  renderFormControls();
+  selectPhaseTab(state.phaseTab, false);
   initExchangeTab();
   initHistoryFilters();
   initForms();

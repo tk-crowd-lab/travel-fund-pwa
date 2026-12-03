@@ -48,10 +48,17 @@
       <!-- トースト通知 -->
       <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-      <!-- タブ1: 記録フォーム -->
+      <!-- タブ1: 記録フォーム（フェーズ別4タブ） -->
       <section id="tab-record" class="tab-panel active">
+        <div id="phase-tabs" class="phase-tabs" role="tablist" aria-label="記録モード切替"></div>
+
         <form id="tx-form" class="card form-card">
-          <div class="form-group">
+          <div class="form-group hidden" id="group-other-currency">
+            <label>通貨</label>
+            <div id="other-currency-chips" class="chip-grid"></div>
+          </div>
+
+          <div class="form-group" id="group-op-type">
             <label for="op-type">操作の種類</label>
             <div id="op-type-chips" class="chip-grid"></div>
           </div>
@@ -124,11 +131,9 @@
 
           <button type="submit" class="btn-primary btn-block">記録する</button>
         </form>
-      </section>
 
-      <!-- タブ2: 一括両替・按分 -->
-      <section id="tab-exchange" class="tab-panel">
-        <form id="exchange-form" class="card form-card">
+        <!-- 両替フェーズ用フォーム -->
+        <form id="exchange-form" class="card form-card hidden">
           <h2 class="section-title">一括両替・按分登録</h2>
           <div class="two-col form-group">
             <div>
@@ -169,7 +174,7 @@
         </form>
       </section>
 
-      <!-- タブ3: 履歴画面 -->
+      <!-- タブ2: 履歴画面 -->
       <section id="tab-history" class="tab-panel">
         <div class="card filter-card">
           <input id="history-search" type="search" class="input-control" placeholder="メモ・カテゴリー・操作で検索" />
@@ -232,7 +237,6 @@
     <!-- 下部ナビゲーション -->
     <nav class="bottom-nav" aria-label="メインメニュー">
       <button type="button" class="nav-btn active" data-tab="tab-record">記録</button>
-      <button type="button" class="nav-btn" data-tab="tab-exchange">両替</button>
       <button type="button" class="nav-btn" data-tab="tab-history">履歴</button>
       <button type="button" class="nav-btn" data-tab="tab-settings">設定</button>
     </nav>

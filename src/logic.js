@@ -518,3 +518,71 @@ export function markGroupDeleted(transactions, groupId) {
       sync_status: 'pending',
     }));
 }
+
+/**
+ * 履歴表示用：tx_datetime 降順（同日時は created_at / updated_at 降順）にソート
+ */
+export function sortTransactionsDesc(transactions) {
+  return [...transactions].sort((a, b) => {
+    const dtCmp = String(b?.tx_datetime || '').localeCompare(String(a?.tx_datetime || ''));
+    if (dtCmp !== 0) return dtCmp;
+    const cCmp = String(b?.created_at || '').localeCompare(String(a?.created_at || ''));
+    if (cCmp !== 0) return cCmp;
+    return String(b?.updated_at || '').localeCompare(String(a?.updated_at || ''));
+  });
+}
+
+export const PHASE_TABS = ['香港', '両替', 'タイ', 'その他'];
+
+/**
+ * 旅行フェーズ別タブごとのUI設定・許可操作を返す
+ */
+export function getPhaseTabConfig(phase) {
+  switch (phase) {
+    case '香港':
+      return {
+        phase: '香港',
+        fixedCurrency: 'HKD',
+        defaultCurrency: 'HKD',
+        allowedOps: ['支払い', 'チャージ'],
+        defaultOp: '支払い',
+        hideOctopus: false,
+        hideCurrencySelector: true,
+        isExchange: false,
+      };
+    case '両替':
+      return {
+        phase: '両替',
+        fixedCurrency: null,
+        defaultCurrency: 'HKD',
+        allowedOps: ['両替'],
+        defaultOp: '両替',
+        hideOctopus: true,
+        hideCurrencySelector: true,
+        isExchange: true,
+      };
+    case 'タイ':
+      return {
+        phase: 'タイ',
+        fixedCurrency: 'THB',
+        defaultCurrency: 'THB',
+        allowedOps: ['支払い'],
+        defaultOp: '支払い',
+        hideOctopus: true,
+        hideCurrencySelector: true,
+        isExchange: false,
+      };
+    case 'その他':
+    default:
+      return {
+        phase: 'その他',
+        fixedCurrency: null,
+        defaultCurrency: 'JPY',
+        allowedOps: ['支払い', 'ATM引き出し', '資金移動', '残高調整', '初期残高', '精算'],
+        defaultOp: '支払い',
+        hideOctopus: false,
+        hideCurrencySelector: false,
+        isExchange: false,
+      };
+  }
+}
