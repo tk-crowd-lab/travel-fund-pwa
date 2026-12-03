@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f4c81" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="旅費ウォレット" />
+  <title>旅費ウォレット - 2026香港・タイ旅行</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- 上部ヘッダー -->
+    <header class="top-header">
+      <div class="header-top-row">
+        <div class="brand">
+          <span class="brand-title" id="trip-title">2026香港・タイ旅行</span>
+          <span id="network-pill" class="network-pill online">オンライン</span>
+        </div>
+        <div class="sync-area">
+          <span id="pending-badge" class="pending-badge zero">未同期 0件</span>
+          <button id="header-sync-btn" class="btn-sync" type="button">同期</button>
+        </div>
+      </div>
+
+      <!-- 通貨切替タブ -->
+      <div id="currency-tabs" class="segmented-control" role="tablist" aria-label="通貨切替"></div>
+
+      <!-- 資金区分切替 -->
+      <div id="scope-tabs" class="segmented-control scope-control" role="tablist" aria-label="資金区分切替"></div>
+    </header>
+
+    <!-- メインコンテンツ -->
+    <main class="main-content">
+      <!-- 残高表示カード -->
+      <section class="balance-card" aria-label="現在残高">
+        <div class="balance-card-header">
+          <span id="balance-label" class="balance-label">HKD / 自分</span>
+          <span class="balance-sub">リアルタイム（未同期含む）</span>
+        </div>
+        <div id="balance-values" class="balance-values"></div>
+      </section>
+
+      <!-- トースト通知 -->
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+      <!-- タブ1: 記録フォーム -->
+      <section id="tab-record" class="tab-panel active">
+        <form id="tx-form" class="card form-card">
+          <div class="form-group">
+            <label for="op-type">操作の種類</label>
+            <div id="op-type-chips" class="chip-grid"></div>
+          </div>
+
+          <div class="form-group" id="group-from-account">
+            <label>支払元 / チャージ元</label>
+            <div id="from-account-chips" class="chip-grid"></div>
+          </div>
+
+          <div class="form-group hidden" id="group-move-scopes">
+            <div class="two-col">
+              <div>
+                <label for="move-from-scope">移動元</label>
+                <select id="move-from-scope" class="input-control"></select>
+              </div>
+              <div>
+                <label for="move-to-scope">移動先</label>
+                <select id="move-to-scope" class="input-control"></select>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group hidden" id="group-adjust-options">
+            <div class="two-col">
+              <div>
+                <label for="adjust-account">対象口座</label>
+                <select id="adjust-account" class="input-control"></select>
+              </div>
+              <div id="adjust-dir-wrap">
+                <label for="adjust-direction">増減</label>
+                <select id="adjust-direction" class="input-control">
+                  <option value="increase">増額（＋）</option>
+                  <option value="decrease">減額（−）</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="tx-amount">金額 (<span id="amount-currency-label">HKD</span>)</label>
+            <input
+              id="tx-amount"
+              type="number"
+              inputmode="decimal"
+              step="any"
+              min="0.01"
+              placeholder="0"
+              class="input-control amount-input"
+              required
+            />
+          </div>
+
+          <div class="form-group" id="group-category">
+            <label>カテゴリー（任意）</label>
+            <div id="category-chips" class="chip-grid"></div>
+          </div>
+
+          <div class="form-group">
+            <label for="tx-memo">メモ（任意）</label>
+            <input id="tx-memo" type="text" class="input-control" placeholder="店名・内容など" />
+          </div>
+
+          <div class="form-group">
+            <label for="tx-datetime">現地日時</label>
+            <div class="datetime-row">
+              <input id="tx-datetime" type="datetime-local" class="input-control" required />
+              <button type="button" id="btn-reset-now" class="btn-secondary btn-sm">現在時刻</button>
+            </div>
+          </div>
+
+          <button type="submit" class="btn-primary btn-block">記録する</button>
+        </form>
+      </section>
+
+      <!-- タブ2: 一括両替・按分 -->
+      <section id="tab-exchange" class="tab-panel">
+        <form id="exchange-form" class="card form-card">
+          <h2 class="section-title">一括両替・按分登録</h2>
+          <div class="two-col form-group">
+            <div>
+              <label for="ex-from-currency">変換元通貨</label>
+              <select id="ex-from-currency" class="input-control"></select>
+            </div>
+            <div>
+              <label for="ex-to-currency">変換先通貨</label>
+              <select id="ex-to-currency" class="input-control"></select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>各区分の両替元金額（<span id="ex-from-label">HKD</span>）</label>
+            <div class="three-col">
+              <div>
+                <span class="mini-label">自分</span>
+                <input id="ex-amt-self" type="number" inputmode="decimal" step="any" min="0" value="0" class="input-control" />
+              </div>
+              <div>
+                <span class="mini-label">アリス</span>
+                <input id="ex-amt-alice" type="number" inputmode="decimal" step="any" min="0" value="0" class="input-control" />
+              </div>
+              <div>
+                <span class="mini-label">共同</span>
+                <input id="ex-amt-shared" type="number" inputmode="decimal" step="any" min="0" value="0" class="input-control" />
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="ex-total-received">実際に受け取った総額（<span id="ex-to-label">THB</span>）</label>
+            <input id="ex-total-received" type="number" inputmode="decimal" step="any" min="1" placeholder="例: 10000" class="input-control amount-input" required />
+          </div>
+
+          <div id="ex-balance-warning" class="warning-box hidden"></div>
+
+          <div id="ex-preview-box" class="preview-box hidden"></div>
+
+          <div class="form-group">
+            <label for="ex-memo">メモ（任意）</label>
+            <input id="ex-memo" type="text" class="input-control" placeholder="両替所名など（例: 重慶大厦 / SuperRich）" />
+          </div>
+
+          <div class="form-group">
+            <label for="ex-datetime">現地日時</label>
+            <input id="ex-datetime" type="datetime-local" class="input-control" required />
+          </div>
+
+          <button type="submit" class="btn-primary btn-block">一括両替を登録する</button>
+        </form>
+      </section>
+
+      <!-- タブ3: 履歴画面 -->
+      <section id="tab-history" class="tab-panel">
+        <div class="card filter-card">
+          <input id="history-search" type="search" class="input-control" placeholder="メモ・カテゴリー・操作で検索" />
+          <div class="two-col filter-row">
+            <select id="history-filter-currency" class="input-control">
+              <option value="ALL">すべての通貨</option>
+            </select>
+            <select id="history-filter-scope" class="input-control">
+              <option value="ALL">すべての区分</option>
+            </select>
+          </div>
+        </div>
+        <div id="history-list" class="history-list"></div>
+      </section>
+
+      <!-- タブ4: 設定・バックアップ -->
+      <section id="tab-settings" class="tab-panel">
+        <div class="card form-card">
+          <h2 class="section-title">初期データ・シード</h2>
+          <p class="help-text">利用可能な初期Octopus残高（自分150 / アリス100 / 共同100 HKD）を重複チェック付きで登録します。</p>
+          <button id="btn-seed-octopus" type="button" class="btn-secondary btn-block">初期Octopus残高を登録</button>
+        </div>
+
+        <div class="card form-card">
+          <h2 class="section-title">GAS 同期設定</h2>
+          <div class="form-group">
+            <label for="setting-gas-url">GAS Webアプリ URL</label>
+            <input id="setting-gas-url" type="url" class="input-control" placeholder="https://script.google.com/macros/s/.../exec" />
+          </div>
+          <div class="form-group">
+            <label for="setting-api-token">APIトークン</label>
+            <input id="setting-api-token" type="password" class="input-control" placeholder="GASで設定したトークン" />
+          </div>
+          <div class="btn-row">
+            <button id="btn-save-settings" type="button" class="btn-primary">保存</button>
+            <button id="btn-test-connection" type="button" class="btn-secondary">接続テスト</button>
+          </div>
+          <p id="last-sync-info" class="help-text">最終同期: 未実行</p>
+          <div class="btn-row">
+            <button id="btn-manual-push" type="button" class="btn-secondary">手動Push同期</button>
+            <button id="btn-manual-pull" type="button" class="btn-secondary">全件Pull復元</button>
+          </div>
+        </div>
+
+        <div class="card form-card">
+          <h2 class="section-title">JSONバックアップ・復元</h2>
+          <p class="help-text">iOSのストレージ削除対策として定期バックアップを推奨します。</p>
+          <div class="btn-row">
+            <button id="btn-export-json" type="button" class="btn-secondary">JSONダウンロード</button>
+            <button id="btn-copy-json" type="button" class="btn-secondary">クリップボードコピー</button>
+          </div>
+          <div class="form-group" style="margin-top: 12px;">
+            <label for="import-json-file">JSONファイルから復元</label>
+            <input id="import-json-file" type="file" accept=".json,application/json" class="input-control" />
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 下部ナビゲーション -->
+    <nav class="bottom-nav" aria-label="メインメニュー">
+      <button type="button" class="nav-btn active" data-tab="tab-record">記録</button>
+      <button type="button" class="nav-btn" data-tab="tab-exchange">両替</button>
+      <button type="button" class="nav-btn" data-tab="tab-history">履歴</button>
+      <button type="button" class="nav-btn" data-tab="tab-settings">設定</button>
+    </nav>
+  </div>
+
+  <!-- 編集モーダル -->
+  <div id="edit-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="edit-modal-title">取引の編集</h3>
+        <button id="edit-modal-close" type="button" class="btn-icon" aria-label="閉じる">✕</button>
+      </div>
+      <div id="edit-modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
