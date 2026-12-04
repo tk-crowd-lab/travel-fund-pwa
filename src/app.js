@@ -13,6 +13,7 @@ import {
   formatAmount,
   formatScopeLabel,
   fromDatetimeLocalValue,
+  getCategoryForPaymentMethod,
   getCurrencyConfig,
   getDefaultScopeForDevice,
   getPhaseTabConfig,
@@ -260,6 +261,9 @@ function renderQuickFormControls() {
     btn.textContent = m;
     btn.onclick = () => {
       state.fromAccount = m;
+      if (state.opType === '支払い') {
+        state.category = getCategoryForPaymentMethod(m, state.category);
+      }
       renderQuickFormControls();
     };
     fromContainer.appendChild(btn);
@@ -755,6 +759,7 @@ async function initSettingsTab() {
         op_type: op,
         currency: cur,
         fund_scope: scope,
+        payer: getDefaultScopeForDevice(state.memberSettings),
         from_account: $('admin-from-account').value,
         from_scope: $('admin-move-from').value,
         to_scope: $('admin-move-to').value,
@@ -896,6 +901,7 @@ function initForms() {
         op_type: state.opType,
         currency: state.currency,
         fund_scope: state.fundScope,
+        payer: getDefaultScopeForDevice(state.memberSettings),
         from_account: state.fromAccount,
         amount: $('tx-amount').value,
         category: state.opType === '支払い' ? state.category : '',

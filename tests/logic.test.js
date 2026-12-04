@@ -14,6 +14,7 @@ import {
   calculateCardSummary,
   calculateExchangeAllocation,
   formatScopeLabel,
+  getCategoryForPaymentMethod,
   getDefaultScopeForDevice,
   getPhaseTabConfig,
   markGroupDeleted,
@@ -533,4 +534,64 @@ test('GAS 出納帳_HKD / 出納帳_THB の自動分割生成・旧出納帳削�
   assert.equal(thbRows[1][2], '自分現金 +450');
   assert.equal(thbRows[2][2], '共同現金 +450');
   assert.deepEqual(thbRows[2].slice(3), [450, 450, 0]);
+});
+
+test('タイ Grab支払い：現金残高不変・カテゴリ交通自動セット・出納帳_THBと残高管理対応', async () => {
+  assert.equal(getCategoryForPaymentMethod('Grab', ''), '交通');
+  assert.equal(getCategoryForPaymentMethod('Grab', '食事'), '交通');
+  assert.equal(getCategoryForPaymentMethod('現金', '食事'), '食事');
+
+  const db = createInMemoryDB();
+  await db.setSetting('gasUrl', 'https://script.google.com/macros/s/mock/exec');
+  await db.setSetting('apiToken', 'TEST_TOKEN');
+  const gas = createGasRuntime('TEST_TOKEN');
+  const sync = new SyncClient({ db, fetchImpl: gas.fetchImpl });
+
+  const txs = [
+    ...buildTransactionRecords({
+      op_type: '初期残高',
+      currency: 'THB',
+      fund_scope: '共同',
+      to_account: '現金',
+      amount: 2000,
+      tx_datetime: '2026-12-14T10:00:00+07:00',
+    }),
+    ...buildTransactionRecords({
+      op_type: '支払い',
+      currency: 'THB',
+      fund_scope: '共同',
+      payer: '同行者',
+      from_account: 'Grab',
+      amount: 180,
+      category: getCategoryForPaymentMethod('Grab', ''),
+      memo: '空港→ホテル',
+      tx_datetime: '2026-12-14T11:00:00+07:00',
+    }),
+  ];
+
+  // THB現金残高がGrabで減らないこと・payerが記録されていること
+  const bal = calculateAllBalances(txs);
+  assert.equal(bal.THB.共同.現金, 2000);
+  assert.equal(bal.THB.自分.現金, 0);
+  assert.equal(bal.THB.同行者.現金, 0);
+  assert.equal(txs[1].from_account, 'Grab');
+  assert.equal(txs[1].category, '交通');
+  assert.equal(txs[1].payer, '同行者');
+
+  await db.upsertTransactions(txs);
+  const res = await sync.pushPending();
+  assert.equal(res.ok, true);
+
+  // 出納帳_THBにGrab明細が出て、現金残高が変わらないこと
+  const thbRows = gas.sheets.get('出納帳_THB')._data;
+  assert.equal(thbRows[2][1], '支払い｜交通｜空港→ホテル（Grabより）');
+  assert.equal(thbRows[2][2], 'Grab -180');
+  assert.deepEqual(thbRows[2].slice(3), [2000, 0, 0]);
+
+  // 残高管理に「Grab 累計（残高別枠）」行があること
+  const balRows = gas.sheets.get('残高管理')._data;
+  const grabRow = balRows.find((r) => r && r[1] === 'Grab 累計（残高別枠）');
+  assert.ok(grabRow, '残高管理に Grab 累計行があること');
+  assert.equal(grabRow[0], 'THB');
+  assert.match(grabRow[2], /SUMIFS\(.*?"THB".*?"Grab"/);
 });

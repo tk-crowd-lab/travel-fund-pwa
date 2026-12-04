@@ -1,6 +1,6 @@
 // sw.js - App Shell キャッシュによる完全オフライン対応 Service Worker
 
-const CACHE_NAME = 'travel-fund-pwa-v6';
+const CACHE_NAME = 'travel-fund-pwa-v7';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
@@ -14,6 +14,7 @@ const APP_SHELL_ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
+  './icons/favicon-32.png',
 ];
 
 self.addEventListener('install', (event) => {

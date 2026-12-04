@@ -31,7 +31,7 @@ export const APP_CONFIG = {
       label: 'THB',
       symbol: '฿',
       accounts: ['現金'],
-      paymentMethods: ['現金', 'クレカ', 'デビット'],
+      paymentMethods: ['現金', 'Grab', 'クレカ', 'デビット'],
       decimals: 2,
     },
     {

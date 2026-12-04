@@ -154,6 +154,15 @@ function buildBalancesSheet_(sheet) {
     }
   }
 
+  // THB Grab 累計（残高別枠）
+  sheet.getRange(row, 1, 1, 2).setValues([['THB', 'Grab 累計（残高別枠）']]);
+  sheet.getRange(row, 3).setFormula(
+    `=SUMIFS('${SHEET_TX}'!$K$2:$K,'${SHEET_TX}'!$G$2:$G,"THB",'${SHEET_TX}'!$I$2:$I,"Grab",'${SHEET_TX}'!$Q$2:$Q,"<>TRUE")`
+  );
+  sheet.getRange(row, 4).setValue(0);
+  sheet.getRange(row, 5).setFormula(`=C${row}+D${row}`);
+  row++;
+
   // セクション3: カテゴリー別支出集計（支払い操作のみ）
   row += 1;
   sheet.getRange(row, 1).setValue('【カテゴリー別支出集計】（op_type="支払い" のみ集計）').setFontWeight('bold');
@@ -498,9 +507,10 @@ function buildCurrencyLedgerRows_(records, currency) {
       } else if (r.op_type === '支払い') {
         const cat = r.category || 'その他';
         const memoPart = r.memo ? '｜' + r.memo : '';
-        const srcLabel = (r.from_account === 'クレカ' || r.from_account === 'デビット') ? r.from_account : sc + r.from_account;
+        const isCardOrGrab = r.from_account === 'クレカ' || r.from_account === 'デビット' || r.from_account === 'Grab';
+        const srcLabel = isCardOrGrab ? r.from_account : sc + r.from_account;
         content = `支払い｜${cat}${memoPart}（${srcLabel}より）`;
-        delta = `${(r.from_account === 'クレカ' || r.from_account === 'デビット') ? r.from_account : sc + shortAccountLabel_(r.from_account)} -${formatLedgerNum_(amt)}`;
+        delta = `${isCardOrGrab ? r.from_account : sc + shortAccountLabel_(r.from_account)} -${formatLedgerNum_(amt)}`;
       } else if (r.op_type === '両替') {
         if (r.to_account === '外部') {
           content = `両替出金${r.memo ? '｜' + r.memo : ''}（${sc}${r.from_account}より）`;

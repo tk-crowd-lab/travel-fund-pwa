@@ -166,8 +166,8 @@ export function buildTransactionRecords(input) {
 
   if (op === '支払い') {
     const id = input.id || generateUUID();
-    const fromAcc = input.from_account; // 現金 / Octopus / クレカ / デビット
-    if (!['現金', 'Octopus', 'クレカ', 'デビット'].includes(fromAcc)) {
+    const fromAcc = input.from_account; // 現金 / Octopus / Grab / クレカ / デビット
+    if (!['現金', 'Octopus', 'Grab', 'クレカ', 'デビット'].includes(fromAcc)) {
       throw new Error('支払元の手段を選択してください。');
     }
     return [
@@ -560,6 +560,16 @@ export function formatScopeLabel(internalScope, memberSettings = DEFAULT_MEMBER_
  */
 export function getDefaultScopeForDevice(memberSettings = DEFAULT_MEMBER_SETTINGS) {
   return memberSettings?.deviceUser === 'B' ? '同行者' : '自分';
+}
+
+/**
+ * 支払元選択時のデフォルトカテゴリ決定（Grab選択時は「交通」を自動セット）
+ */
+export function getCategoryForPaymentMethod(method, currentCategory = '') {
+  if (method === 'Grab') {
+    return '交通';
+  }
+  return currentCategory;
 }
 
 /**
